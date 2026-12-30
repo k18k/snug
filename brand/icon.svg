@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Snug: a speech bubble shaped like the door of a small room, with a keyhole. -->
+  <defs>
+    <radialGradient id="night" cx="50%" cy="46%" r="70%">
+      <stop offset="0" stop-color="#3A2D45"/>
+      <stop offset="1" stop-color="#231B2A"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#night)"/>
+  <path fill="#FFB454" d="M312 440 A200 200 0 0 1 712 440 L712 612 A48 48 0 0 1 664 660 L452 660 L352 770 L372 660 L360 660 A48 48 0 0 1 312 612 Z"/>
+  <circle cx="512" cy="422" r="54" fill="#2B2233"/>
+  <path fill="#2B2233" d="M490 452 L534 452 L556 568 L468 568 Z"/>
+</svg>

@@ -1,0 +1,31 @@
+# A Matrix homeserver for development: tuwunel, on this computer only.
+#   docker compose up -d     start it      (first: colima start)
+#   docker compose down      stop it       (add -v to also delete all accounts and rooms)
+#   ./seed.sh                create the test accounts
+# The app reaches it at http://localhost:8008 (iOS simulator)
+# and at http://10.0.2.2:8008 (Android emulator).
+name: matrix-dev
+
+services:
+  homeserver:
+    image: ghcr.io/matrix-construct/tuwunel:latest
+    restart: unless-stopped
+    stop_grace_period: 2m
+    ports:
+      - 127.0.0.1:8008:8008
+    volumes:
+      - db:/var/lib/tuwunel
+    environment:
+      # The part after the colon in user IDs: @ala:localhost. It can't change later.
+      TUWUNEL_SERVER_NAME: localhost
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_ADDRESS: 0.0.0.0
+      TUWUNEL_PORT: 8008
+      # Sign-up needs this token. It is for development only: the port is closed to other computers.
+      TUWUNEL_ALLOW_REGISTRATION: 'true'
+      TUWUNEL_REGISTRATION_TOKEN: dev-token
+      # No contact with other servers.
+      TUWUNEL_ALLOW_FEDERATION: 'false'
+
+volumes:
+  db:

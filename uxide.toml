@@ -1,0 +1,14 @@
+[app]
+name = "Snug"
+# Identifies the app in the App Store and Google Play. Change it before you
+# publish; it cannot change afterwards.
+id = "io.github.k18k.snug"
+version = "0.1.0"
+build = 1
+# The languages of its texts, the usual one first.
+languages = ["en"]
+# One square image, at least 1024 pixels: every icon size is made from it.
+icon = "assets/icon.png"
+platforms = ["ios", "android"]
+# Everything else in this folder ships with the app: asset("images/empty.png").
+assets = "assets"
