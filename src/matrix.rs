@@ -12,3 +12,7 @@ pub async fn sign_in(
         .await?;
     Ok(client)
 }
+
+pub fn room_names(client: &Client) -> Vec<matrix_sdk::Room> {
+    client.rooms()
+}
