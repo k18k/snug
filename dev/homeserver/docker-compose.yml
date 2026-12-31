@@ -26,6 +26,10 @@ services:
       TUWUNEL_REGISTRATION_TOKEN: dev-token
       # No contact with other servers.
       TUWUNEL_ALLOW_FEDERATION: 'false'
+      # No limits on signing in: tests sign in many times a minute. Never do this on a real server.
+      TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__PER_SECOND: '0'
+      TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND: '0'
+      TUWUNEL_RATE_LIMITING__LOGIN__FAILED__PER_SECOND: '0'
 
 volumes:
   db:
