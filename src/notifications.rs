@@ -33,11 +33,19 @@ use crate::{account::Account, describe, error::Error, room, rooms};
 const GATEWAY: &str = app_value!("push_gateway");
 
 /// Asks the user, once there is an account that could have news.
-pub async fn ask() {
-    if Notifications::ask().await && !GATEWAY.is_empty() {
-        // Without a token the app still shows what it hears of itself.
-        let _ = Notifications::register().await;
-    }
+pub fn ask() {
+    Permission::Notifications.ask(|_| {});
+}
+
+/// The token of this phone, once the user allows notifications: now, or later in the settings. Without
+/// one the app still shows what it hears of itself.
+pub async fn token() -> Option<PushToken> {
+    Notifications::register().await.ok()
+}
+
+/// Whether there is a gateway and the user wants to hear of news. Reactive.
+pub fn are_wanted() -> bool {
+    !GATEWAY.is_empty() && Permission::Notifications.access() == Access::Granted
 }
 
 enum News {

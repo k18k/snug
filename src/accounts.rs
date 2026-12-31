@@ -79,7 +79,7 @@ impl Accounts {
         let mut accounts = self.list();
         accounts.insert(0, account);
         self.present(accounts).await;
-        notifications::ask().await;
+        notifications::ask();
         Ok(())
     }
 
@@ -126,6 +126,22 @@ impl Accounts {
             Ok(saved) => Secrets::set(KEY, saved).await,
             Err(error) => alert("The accounts were not saved", &error),
         }
+    }
+
+    /// Tells the servers of all accounts where this phone is, also of one that comes later.
+    pub fn keep_reachable(self) {
+        effect(move || {
+            let some = matches!(self.get(), Load::Ready(accounts) if !accounts.is_empty());
+            if some && notifications::are_wanted() {
+                spawn(async move {
+                    if let Some(token) = notifications::token().await {
+                        self.push_to(token).await;
+                    }
+                });
+            }
+        });
+        // Apple and Google may give a new one at any time.
+        Notifications::on_token(move |token| spawn(self.push_to(token)));
     }
 
     /// Tells every server the push token of this phone.

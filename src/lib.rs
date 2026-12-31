@@ -60,7 +60,7 @@ pub fn App() -> impl IntoView {
     let accounts = Accounts::new();
     provide_context(accounts);
     spawn(accounts.restore());
-    Notifications::on_token(move |token| spawn(accounts.push_to(token)));
+    accounts.keep_reachable();
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
     routes(
