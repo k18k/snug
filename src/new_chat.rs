@@ -105,7 +105,7 @@ fn go(account: Account, room: impl Future<Output = Result<Room, Error>> + 'stati
         match room.await {
             Ok(room) => {
                 pop_to_root();
-                room::open(&account, room);
+                room::open(&account, &room);
             }
             Err(error) => alert("That did not work", &explain(&error)),
         }

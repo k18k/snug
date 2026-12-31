@@ -1,11 +1,12 @@
 //! All accounts of this phone. The first one is on the screen.
 
 use matrix_sdk::{Client, SessionChange};
-use uxide::prelude::*;
+use uxide::{notifications::PushToken, prelude::*};
 
 use crate::{
     account::{Account, Saved, Store},
     error::{Error, explain},
+    notifications,
 };
 
 const KEY: &str = "accounts";
@@ -78,6 +79,7 @@ impl Accounts {
         let mut accounts = self.list();
         accounts.insert(0, account);
         self.present(accounts).await;
+        notifications::ask().await;
         Ok(())
     }
 
@@ -126,8 +128,17 @@ impl Accounts {
         }
     }
 
-    /// Keeps new tokens, and leaves when the server has ended the session.
+    /// Tells every server the push token of this phone.
+    pub async fn push_to(self, token: PushToken) {
+        for account in self.list() {
+            // It is sent again at the next start.
+            let _ = notifications::send_to(&account, token.clone()).await;
+        }
+    }
+
+    /// Shows news, keeps new tokens, and leaves when the server has ended the session.
     fn watch(self, account: Account) {
+        spawn(notifications::show_news(account.clone()));
         let mut changes = account.client.subscribe_to_session_changes();
         spawn(async move {
             while let Ok(change) = changes.recv().await {

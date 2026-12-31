@@ -5,7 +5,10 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use matrix_sdk::{
     Room, RoomState,
-    ruma::{api::client::receipt::create_receipt::v3::ReceiptType, events::TimelineEventType},
+    ruma::{
+        OwnedRoomId, UserId, api::client::receipt::create_receipt::v3::ReceiptType,
+        events::TimelineEventType,
+    },
 };
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineItem, TimelineItemKind, TimelineReadReceiptTracking,
@@ -14,14 +17,16 @@ use matrix_sdk_ui::timeline::{
 use uxide::prelude::*;
 
 use crate::{
+    Page,
     account::Account,
+    accounts::Accounts,
     composer::{Composer, Draft},
     describe,
     details::Details,
     error::{Error, explain},
     media::Avatar,
     message::{Aside, Message},
-    rooms,
+    notifications, rooms,
     rows::Rows,
     ui::{Fixed, MainButton, Notice, Waiting, size, space},
 };
@@ -52,12 +57,52 @@ impl PartialEq for Chat {
     }
 }
 
-pub fn open(account: &Account, room: Room) {
-    let account = account.clone();
-    push(
-        &rooms::name(&room),
-        move || ux! { RoomScreen { account: account.clone(), room: room.clone() } },
-    );
+/// The address of a room, for notifications.
+pub fn page(user: &UserId, room: &Room) -> Page {
+    Page::Room {
+        user: user.to_string(),
+        room: room.room_id().to_string(),
+    }
+}
+
+pub fn open(account: &Account, room: &Room) {
+    go(page(&account.user_id, room));
+}
+
+/// Shows the room of an address, in the account that it belongs to.
+pub fn arrive(accounts: Accounts, user: &str, room: &str) {
+    let list = accounts.list();
+    let account = list.iter().find(|account| account.user_id == user);
+    let room_id = OwnedRoomId::try_from(room);
+    let found = account
+        .zip(room_id.ok())
+        .and_then(|(account, id)| Some((account.clone(), account.client.get_room(&id)?)));
+    match found {
+        Some((account, room)) if list.first() == Some(&account) => {
+            push(
+                rooms::name(&room),
+                move || ux! { RoomScreen { account: account.clone(), room: room.clone() } },
+            );
+        }
+        Some((account, room)) => spawn(async move {
+            accounts.show(&account).await;
+            open(&account, &room);
+        }),
+        // A tap on a notification has started the app, and the accounts are not open yet.
+        None if matches!(accounts.get(), Load::Loading) => {
+            let page = Page::Room {
+                user: user.to_owned(),
+                room: room.to_owned(),
+            };
+            spawn(async move {
+                while matches!(accounts.get(), Load::Loading) {
+                    sleep(50).await;
+                }
+                go(page);
+            });
+        }
+        None => {}
+    }
 }
 
 #[component]
@@ -264,6 +309,7 @@ fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
     let newest = memo(move || items.with(|items| items.back().cloned()));
     effect(move || {
         if app_active() && newest.get().is_some() {
+            notifications::seen(timeline.get().room());
             spawn(async move {
                 // It is sent again with the next message.
                 let _ = timeline.get().mark_as_read(ReceiptType::Read).await;

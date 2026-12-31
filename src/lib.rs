@@ -10,6 +10,7 @@ mod error;
 mod media;
 mod message;
 mod new_chat;
+mod notifications;
 mod people;
 mod profile;
 mod room;
@@ -36,9 +37,11 @@ use crate::{
 };
 
 #[derive(Route)]
-enum Page {
+pub enum Page {
     #[route("/")]
     Home,
+    #[route("/{user}/{room}")]
+    Room { user: String, room: String },
     /// Where the browser comes back to after signing in; see `sign_in::REDIRECT`.
     #[route(
         "/signed-in?code={code}&state={state}&loginToken={login_token}&error={error}&error_description={error_description}"
@@ -60,12 +63,14 @@ pub fn App() -> impl IntoView {
     provide_context(accounts);
     provide_context(browser.clone());
     spawn(accounts.restore());
+    Notifications::on_token(move |token| spawn(accounts.push_to(token)));
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
     routes(
         || Page::Home,
         move |page| match &page {
             Page::Home => {}
+            Page::Room { user, room } => room::arrive(accounts, user, room),
             // The SDK reads the answer itself, so it gets the same query again.
             Page::SignedIn { .. } => {
                 let address = page.address();

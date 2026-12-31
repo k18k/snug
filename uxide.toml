@@ -15,6 +15,11 @@ scheme = "io.github.k18k.snug"
 # Everything else in this folder ships with the app: asset("images/empty.png").
 assets = "assets"
 
+[values]
+# A push gateway such as Sygnal, with the keys of Apple and Google for this app:
+# "https://push.example.com/_matrix/push/v1/notify". Without one there is no push.
+push_gateway = ""
+
 [ios]
 
 [ios.info]

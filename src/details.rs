@@ -226,7 +226,7 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
                     None => account.client.create_dm(&person.id).await?,
                 };
                 pop_to_root();
-                room::open(&account, room);
+                room::open(&account, &room);
                 Ok(())
             },
             || {},

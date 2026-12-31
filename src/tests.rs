@@ -68,6 +68,7 @@ impl Phone {
             std::thread::sleep(Duration::from_millis(10));
             self.0.advance(10);
             self.0.reply_native("Secrets.set", ());
+            self.0.reply_native("Notifications.ask", true);
             // Without a device a list has five rows on the screen. The newest are the last.
             if let Some(count) = self.0.list_counts().first() {
                 self.0.scroll_list_to(count.saturating_sub(5));
@@ -647,5 +648,34 @@ fn starts_again_with_new_keys() {
         assert!(phone.0.type_text("Password", PASSWORD));
         assert!(phone.0.tap("Make new keys"));
         phone.see("With a recovery key");
+    });
+}
+
+#[test]
+fn notifies_of_a_message_and_opens_its_room() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        assert!(phone.0.back());
+        friend.say(&room, "Are you there?");
+        let notified = |app: &Headless| {
+            let calls = app.native_calls();
+            calls.into_iter().find(|call| {
+                call.starts_with("Notifications.show") && call.contains("Are you there?")
+            })
+        };
+        phone.wait("the notification", |app| notified(app).is_some());
+
+        let link = notified(&phone.0).unwrap();
+        let link = link
+            .split_once("\"link\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        assert!(phone.0.open_link(&link));
+        phone.see("Are you there?");
+        assert_eq!(phone.0.address(), link);
     });
 }

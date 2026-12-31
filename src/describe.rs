@@ -17,6 +17,20 @@ pub fn sender(user: &UserId, profile: &TimelineDetails<Profile>) -> String {
     }
 }
 
+pub fn invitation(who: Option<&str>) -> String {
+    format!("{} invites you", who.unwrap_or("Somebody"))
+}
+
+/// What is new in a room. Not every message has to say who wrote it.
+pub fn news(who: &str, new: &TimelineItemContent, name_sender: bool) -> String {
+    let text = content(who, new);
+    if name_sender && new.as_msglike().is_some() {
+        format!("{who}: {text}")
+    } else {
+        text
+    }
+}
+
 /// What was said, or what `who` has done.
 pub fn content(who: &str, content: &TimelineItemContent) -> String {
     match content {

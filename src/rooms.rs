@@ -83,10 +83,8 @@ impl Summary {
                 } else {
                     describe::sender(&sender, &profile)
                 };
-                let said = content.as_msglike().is_some() && (is_own || !direct);
-                let text = describe::content(&who, &content);
                 (
-                    if said { format!("{who}: {text}") } else { text },
+                    describe::news(&who, &content, is_own || !direct),
                     describe::when(timestamp),
                 )
             }
@@ -95,10 +93,7 @@ impl Summary {
                 inviter_profile,
             } => {
                 let who = inviter.map(|user| describe::sender(&user, &inviter_profile));
-                (
-                    format!("{} invites you", who.as_deref().unwrap_or("Somebody")),
-                    String::new(),
-                )
+                (describe::invitation(who.as_deref()), String::new())
             }
             LatestEventValue::Local {
                 timestamp,
@@ -261,7 +256,7 @@ fn RoomList(account: Account) -> impl IntoView {
                                 .get(index)
                                 .and_then(|room| account.client.get_room(&room.id))
                             {
-                                room::open(&account, room);
+                                room::open(&account, &room);
                             }
                         },
                     }
