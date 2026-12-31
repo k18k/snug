@@ -1,6 +1,7 @@
 // The types of matrix-sdk are nested deeply: tokio::spawn needs more steps to see that they are Send.
 #![recursion_limit = "256"]
 
+mod access;
 mod account;
 mod accounts;
 mod action;
@@ -10,6 +11,7 @@ mod describe;
 mod details;
 mod error;
 mod look_back;
+mod me;
 mod media;
 mod menu;
 mod message;
@@ -25,6 +27,7 @@ mod rows;
 mod security;
 mod sign_in;
 mod sound;
+mod spaces;
 #[cfg(test)]
 mod tests;
 mod tour;

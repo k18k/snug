@@ -23,6 +23,7 @@ use crate::{
     error::Error,
     people::{Address, Finder, Scope},
     room,
+    spaces::NewSpace,
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
 };
 
@@ -48,6 +49,12 @@ pub fn NewChat(account: Account) -> impl IntoView {
                     NewRoom { account: account.get() }
                 }),
                 "Create a room"
+            }
+            Button {
+                on_click: move || push("New space", move || ux! {
+                    NewSpace { client: account.get().client }
+                }),
+                "Create a space"
             }
         }
     }

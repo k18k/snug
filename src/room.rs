@@ -8,7 +8,10 @@ use matrix_sdk::{
     ruma::{
         OwnedEventId, OwnedRoomId, UserId,
         api::client::receipt::create_receipt::v3::ReceiptType,
-        events::{StateEventType, TimelineEventType},
+        events::{
+            AnyMessageLikeEventContent, AnySyncTimelineEvent, StateEventType, TimelineEventType,
+            room::message::MessageType,
+        },
     },
 };
 use matrix_sdk_ui::timeline::{
@@ -56,6 +59,8 @@ pub enum Focus {
     /// One message and what was said around it.
     Event(OwnedEventId),
     Pinned,
+    /// Only pictures, films, sounds and files.
+    Files,
 }
 
 impl Focus {
@@ -65,6 +70,7 @@ impl Focus {
             Self::Thread(_) => "Thread",
             Self::Event(_) => "Message",
             Self::Pinned => "Pinned messages",
+            Self::Files => "Files",
         }
     }
 }
@@ -74,6 +80,9 @@ impl From<Focus> for TimelineFocus {
         match focus {
             Focus::Live => Self::Live {
                 hide_threaded_events: true,
+            },
+            Focus::Files => Self::Live {
+                hide_threaded_events: false,
             },
             Focus::Thread(thread_id) => Self::Thread { thread_id },
             Focus::Event(target) => Self::Event {
@@ -194,6 +203,7 @@ fn RoomScreen(account: Account, room: Room) -> impl IntoView {
         } else {
             About { account: account.get(), room: room.get() }
             Calls { room: room.get() }
+            Moved { account: account.get(), room: room.get() }
             Conversation { account: account.get(), room: room.get(), focus: Focus::Live }
         }
     }
@@ -280,6 +290,38 @@ fn About(account: Account, room: Room) -> impl IntoView {
     ux! {}
 }
 
+/// A room that was upgraded goes on in another one.
+#[component]
+fn Moved(account: Account, room: Room) -> impl IntoView {
+    let next = room.successor_room().map(|next| next.room_id);
+    let busy = signal(false);
+    let account = stored(account);
+    let go_on = move |id: OwnedRoomId| {
+        run(busy, "That did not work", async move {
+            let account = account.get();
+            let room = match account.client.get_room(&id) {
+                Some(room) if room.state() == RoomState::Joined => room,
+                _ => account.client.join_room_by_id(&id).await?,
+            };
+            pop_to_root();
+            open(&account, &room);
+            Ok(())
+        });
+    };
+    ux! {
+        if let Some(id) = next.clone() {
+            View {
+                padding: space::M,
+                MainButton {
+                    text: "This room has moved. Go to the new one",
+                    busy: busy,
+                    on_click: move || go_on(id.clone()),
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn Conversation(account: Account, room: Room, focus: Focus) -> impl IntoView {
     let chat = signal(Load::<Chat>::Loading);
@@ -319,6 +361,22 @@ fn is_news(event: TimelineEventType) -> bool {
     )
 }
 
+fn is_file(event: &AnySyncTimelineEvent) -> bool {
+    let AnySyncTimelineEvent::MessageLike(event) = event else {
+        return false;
+    };
+    let Some(AnyMessageLikeEventContent::RoomMessage(message)) = event.original_content() else {
+        return false;
+    };
+    matches!(
+        message.msgtype,
+        MessageType::Image(_)
+            | MessageType::Video(_)
+            | MessageType::Audio(_)
+            | MessageType::File(_)
+    )
+}
+
 /// Builds the timeline and keeps the items as it says.
 async fn follow(
     account: Account,
@@ -338,8 +396,16 @@ async fn follow(
         .timeline_builder()
         .with_focus(focus.clone().into())
         .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-        .event_filter(|event, rules| {
-            default_event_filter(event, rules) && is_news(event.event_type())
+        .event_filter({
+            let files = focus == Focus::Files;
+            move |event, rules| {
+                default_event_filter(event, rules)
+                    && if files {
+                        is_file(event)
+                    } else {
+                        is_news(event.event_type())
+                    }
+            }
         })
         .build()
         .await?;

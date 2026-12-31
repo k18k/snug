@@ -307,7 +307,8 @@ async fn send_as(chat: &Chat, file: PickedFile, info: AttachmentInfo) -> Result<
     Ok(sending.await?)
 }
 
-fn path(file: &PickedFile) -> Result<PathBuf, Error> {
+/// Where a file that the user has picked is on this phone.
+pub fn path(file: &PickedFile) -> Result<PathBuf, Error> {
     Ok(Url::parse(&file.url)?
         .to_file_path()
         .map_err(|()| "This file is not on the phone.")?)

@@ -1,6 +1,9 @@
 //! The list of rooms, the first screen of an account.
 
-use std::{pin::pin, rc::Rc};
+use std::{
+    pin::{Pin, pin},
+    rc::Rc,
+};
 
 use futures_util::{
     StreamExt,
@@ -9,11 +12,12 @@ use futures_util::{
 };
 use matrix_sdk::{
     Room, RoomState,
-    ruma::{OwnedMxcUri, OwnedRoomId},
+    ruma::{OwnedMxcUri, OwnedRoomId, api::client::receipt::create_receipt::v3::ReceiptType},
 };
 use matrix_sdk_ui::{
     eyeball_im::Vector,
     room_list_service::{RoomListItem, RoomListLoadingState, filters::*},
+    spaces::SpaceService,
     sync_service::State,
     timeline::{LatestEventValue, LatestEventValueLocalState, RoomExt},
 };
@@ -21,6 +25,7 @@ use uxide::prelude::*;
 
 use crate::{
     account::Account,
+    action::run,
     describe,
     error::{Error, explain},
     media::Avatar,
@@ -29,6 +34,7 @@ use crate::{
     room,
     rows::Rows,
     security::SafetyBanner,
+    spaces,
     ui::{INK, LIME, Notice, SearchField, Waiting, size, space},
     verification::{self, Verify},
 };
@@ -36,6 +42,52 @@ use crate::{
 /// How many rooms the list gets at a time while the user scrolls.
 const PAGE: usize = 50;
 const PICTURE: f64 = 48.0;
+
+/// Which rooms the list shows.
+#[derive(Clone, PartialEq)]
+enum Part {
+    All,
+    Unread,
+    Favourites,
+    People,
+    Groups,
+    LowPriority,
+    /// The rooms of a space.
+    Space {
+        id: OwnedRoomId,
+        name: String,
+        rooms: Vec<OwnedRoomId>,
+    },
+}
+
+impl Part {
+    fn name(&self) -> &str {
+        match self {
+            Self::All => "All rooms",
+            Self::Unread => "Unread",
+            Self::Favourites => "Favourites",
+            Self::People => "People",
+            Self::Groups => "Groups",
+            Self::LowPriority => "Low priority",
+            Self::Space { name, .. } => name,
+        }
+    }
+
+    fn filter(&self) -> BoxedFilterFn {
+        match self {
+            Self::All => Box::new(new_filter_not(Box::new(new_filter_low_priority()))),
+            Self::Unread => Box::new(new_filter_any(vec![
+                Box::new(new_filter_read_receipts(ReadReceiptsCategory::Messages)),
+                Box::new(new_filter_invite()),
+            ])),
+            Self::Favourites => Box::new(new_filter_favourite()),
+            Self::People => Box::new(new_filter_category(RoomCategory::People)),
+            Self::Groups => Box::new(new_filter_category(RoomCategory::Group)),
+            Self::LowPriority => Box::new(new_filter_low_priority()),
+            Self::Space { rooms, .. } => Box::new(new_filter_identifiers(rooms.clone())),
+        }
+    }
+}
 
 /// What a row shows of a room.
 #[derive(Clone, PartialEq)]
@@ -46,6 +98,8 @@ struct Summary {
     news: String,
     time: String,
     mark: Mark,
+    favourite: bool,
+    low_priority: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -116,6 +170,8 @@ impl Summary {
             picture,
             news,
             time,
+            favourite: room.is_favourite(),
+            low_priority: room.is_low_priority(),
             mark: match room.num_unread_notifications() {
                 _ if room.state() == RoomState::Invited => Mark::Invited,
                 0 if room.is_marked_unread() || room.num_unread_messages() > 0 => Mark::Unread,
@@ -153,6 +209,30 @@ fn RoomList(account: Account) -> impl IntoView {
     let rooms = Rows::<Summary>::new();
     let loaded = signal(Load::<()>::Loading);
     let search = signal(String::new());
+    let part = signal(Part::All);
+    let busy = signal(false);
+    let spaces = signal(Vec::<Part>::new());
+    let from = account.client.clone();
+    spawn(async move {
+        let service = SpaceService::new(from).await;
+        service.space_filters().await;
+        let (mut all, mut changes) = service.subscribe_to_space_filters().await;
+        loop {
+            let top = all.iter().filter(|space| space.level == 0);
+            spaces.set(
+                top.map(|space| Part::Space {
+                    id: space.space_room.room_id.clone(),
+                    name: space.space_room.display_name.clone(),
+                    rooms: space.descendants.clone(),
+                })
+                .collect(),
+            );
+            let Some(news) = changes.next().await else {
+                return;
+            };
+            news.into_iter().for_each(|change| change.apply(&mut all));
+        }
+    });
     let offline = signal(false);
     // The furthest row that was on the screen: the list grows before the user gets to its end.
     let furthest = signal(0_usize);
@@ -179,11 +259,23 @@ fn RoomList(account: Account) -> impl IntoView {
     });
     let account = stored(account);
     spawn(async move {
-        if let Err(error) = follow(account.get(), rooms, loaded, search, furthest).await {
+        if let Err(error) = follow(account.get(), rooms, loaded, (search, part), furthest).await {
             loaded.set(Load::Failed(explain(&error)));
         }
     });
 
+    let parts = move || {
+        let mut all = vec![
+            Part::All,
+            Part::Unread,
+            Part::Favourites,
+            Part::People,
+            Part::Groups,
+            Part::LowPriority,
+        ];
+        all.extend(spaces.get());
+        all
+    };
     let has_rooms = memo(move || match loaded.get() {
         Load::Ready(()) => Load::Ready(rooms.count() > 0),
         Load::Loading => Load::Loading,
@@ -198,6 +290,38 @@ fn RoomList(account: Account) -> impl IntoView {
                 padding_x: space::M,
                 padding_y: space::S,
                 SearchField { label: "Search rooms", value: search }
+            }
+            Row {
+                menu: move || {
+                    let parts = parts().into_iter();
+                    parts
+                        .map(|entry| {
+                            let name = entry.name().to_owned();
+                            let chosen = part.get() == entry;
+                            MenuItem::new(name, move || part.set(entry.clone())).checked(chosen)
+                        })
+                        .collect::<Vec<_>>()
+                },
+                label: "Which rooms to show",
+                padding_x: space::M,
+                padding_bottom: space::S,
+                gap: space::XS,
+                align: Align::Center,
+                Text {
+                    font_size: size::BODY,
+                    weight: Weight::Semibold,
+                    text: move || part.with(|part| part.name().to_owned()),
+                }
+                Icon { path: icons::CHEVRON_DOWN, size: 16 }
+            }
+            if let Part::Space { id, name, .. } = part.get() {
+                View {
+                    padding_x: space::M,
+                    Button {
+                        on_click: move || spaces::show(&account.get(), id.clone(), &name),
+                        "All rooms of this space"
+                    }
+                }
             }
             SafetyBanner { client: client }
             if offline.get() {
@@ -217,7 +341,13 @@ fn RoomList(account: Account) -> impl IntoView {
                     Notice { icon: icons::ALERT, title: "The rooms did not load", text: error }
                 }
                 Load::Ready(false) => {
-                    if search.with(String::is_empty) {
+                    if search.with(String::is_empty) && part.get() != Part::All {
+                        Notice {
+                            icon: icons::MAIL,
+                            title: "Nothing here",
+                            text: "No room belongs to this part of the list.",
+                        }
+                    } else if search.with(String::is_empty) {
                         Notice {
                             icon: icons::MAIL,
                             title: "No rooms yet",
@@ -245,6 +375,7 @@ fn RoomList(account: Account) -> impl IntoView {
                             });
                             ux! {
                                 RoomRow {
+                                    busy: busy,
                                     client: account.get().client,
                                     room: memo(move || rooms.get(index.get())),
                                 }
@@ -271,7 +402,7 @@ async fn follow(
     account: Account,
     shown: Rows<Summary>,
     loaded: Signal<Load<()>>,
-    search: Signal<String>,
+    (search, part): (Signal<String>, Signal<Part>),
     furthest: Signal<usize>,
 ) -> Result<(), Error> {
     let list = account.sync.room_list_service().all_rooms().await?;
@@ -287,7 +418,10 @@ async fn follow(
                 Box::new(new_filter_deduplicate_versions()),
             ];
             let words = search.get();
-            if !words.trim().is_empty() {
+            // A search looks at all rooms, whatever part is shown.
+            if words.trim().is_empty() {
+                filters.push(part.get().filter());
+            } else {
                 filters.push(Box::new(new_filter_normalized_match_room_name(
                     words.trim(),
                 )));
@@ -323,13 +457,27 @@ async fn follow(
 }
 
 #[component]
-fn RoomRow(client: matrix_sdk::Client, room: Signal<Option<Summary>>) -> impl IntoView {
+fn RoomRow(
+    client: matrix_sdk::Client,
+    room: Signal<Option<Summary>>,
+    busy: Signal<bool>,
+) -> impl IntoView {
+    let from = client.clone();
+    let menu = move || {
+        let shown = room.get();
+        let known = shown.as_ref().and_then(|room| from.get_room(&room.id));
+        shown
+            .zip(known)
+            .map(|(shown, room)| menu(&shown, &room, busy))
+            .unwrap_or_default()
+    };
     let part = move |read: fn(&Summary) -> String| {
         move || room.with(|room| room.as_ref().map(read).unwrap_or_default())
     };
     let mark = memo(move || room.with(|room| room.as_ref().map_or(Mark::Read, |room| room.mark)));
     ux! {
         Row {
+            context_menu: menu,
             padding_x: space::M,
             padding_y: space::S,
             gap: space::M,
@@ -389,6 +537,60 @@ fn RoomRow(client: matrix_sdk::Client, room: Signal<Option<Summary>>) -> impl In
             }
         }
     }
+}
+
+/// What can be done with a room without opening it.
+fn menu(shown: &Summary, room: &Room, busy: Signal<bool>) -> Vec<MenuItem> {
+    if shown.mark == Mark::Invited {
+        return Vec::new();
+    }
+    let item = |name: &str, work: fn(Room) -> Pin<Box<dyn Future<Output = Result<(), Error>>>>| {
+        let room = room.clone();
+        MenuItem::new(name, move || {
+            run(busy, "That did not work", work(room.clone()))
+        })
+    };
+    vec![
+        if shown.mark == Mark::Read {
+            item("Mark as unread", |room| {
+                Box::pin(async move { Ok(room.set_unread_flag(true).await?) })
+            })
+        } else {
+            item("Mark as read", |room| {
+                Box::pin(async move {
+                    room.set_unread_flag(false).await?;
+                    let timeline = room.timeline().await?;
+                    timeline.mark_as_read(ReceiptType::Read).await?;
+                    Ok(())
+                })
+            })
+        },
+        item("Favourite", |room| {
+            Box::pin(async move { Ok(room.set_is_favourite(!room.is_favourite(), None).await?) })
+        })
+        .checked(shown.favourite),
+        item("Low priority", |room| {
+            Box::pin(async move {
+                Ok(room
+                    .set_is_low_priority(!room.is_low_priority(), None)
+                    .await?)
+            })
+        })
+        .checked(shown.low_priority),
+        item("Leave", |room| {
+            Box::pin(async move {
+                let sure = Dialog::new("Leave the room?")
+                    .message("To come back to a private room, somebody has to invite you.")
+                    .action("Leave")
+                    .destructive();
+                if sure.await {
+                    room.leave().await?;
+                }
+                Ok(())
+            })
+        })
+        .destructive(),
+    ]
 }
 
 /// A pill: its corners are half as high as it is. A larger radius looks bent on iOS, see

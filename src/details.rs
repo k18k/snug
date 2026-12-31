@@ -8,20 +8,26 @@ use matrix_sdk::{
     ruma::{
         OwnedMxcUri, OwnedUserId, UserId,
         api::client::membership::invite_user::v3::{InvitationRecipient, InviteUserId, Request},
-        events::{StateEventType, room::member::MembershipState},
+        events::{
+            StateEventType,
+            room::{member::MembershipState, power_levels::UserPowerLevel},
+        },
     },
 };
 use uxide::prelude::*;
 
 use crate::{
+    access::Access,
     account::Account,
     action::run,
+    composer::path,
     error::{Error, explain},
     look_back::{Search, Threads},
     media::Avatar,
     people::{Address, Finder, Line, Scope},
     room::{self, Focus},
     rooms,
+    spaces::AddToSpace,
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
     verification::Verify,
 };
@@ -35,6 +41,15 @@ struct Person {
     name: String,
     picture: Option<OwnedMxcUri>,
     role: &'static str,
+    level: i64,
+    standing: Standing,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Standing {
+    Member,
+    Asks,
+    Banned,
 }
 
 /// What the user may do in the room.
@@ -43,6 +58,9 @@ struct Rights {
     edit: bool,
     invite: bool,
     remove: bool,
+    ban: bool,
+    roles: bool,
+    access: bool,
 }
 
 #[component]
@@ -100,6 +118,18 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
         )
     };
 
+    let report = move || {
+        confirm(
+            "Report the room?",
+            "The people who run your server will look at it.",
+            move || {
+                run(busy, "The report was not sent", async move {
+                    room.get().report_room(String::new()).await?;
+                    Ok(())
+                })
+            },
+        )
+    };
     let search = move || {
         push("Search", move || {
             ux! {
@@ -112,6 +142,35 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
             ux! {
                 Threads { account: account.get(), room: room.get() }
             }
+        })
+    };
+    let files = move || room::show(&account.get(), &room.get(), Focus::Files);
+    let access = move || {
+        push(
+            "Who can join and read",
+            move || ux! { Access { room: room.get() } },
+        )
+    };
+    let to_space = move || {
+        push("Add to a space", move || {
+            ux! {
+                AddToSpace { client: account.get().client, room: room.get().room_id().to_owned() }
+            }
+        })
+    };
+    let link = move || {
+        run(busy, "There is no link", async move {
+            copy_to_clipboard(&room.get().matrix_to_permalink().await?.to_string());
+            Ok(())
+        })
+    };
+    let change_picture = move |file: PickedFile| {
+        run(busy, "The picture was not changed", async move {
+            let bytes = std::fs::read(path(&file)?)?;
+            room.get()
+                .upload_avatar(&file.mime.parse()?, bytes, None)
+                .await?;
+            Ok(())
         })
     };
     let pinned = move || room::show(&account.get(), &room.get(), Focus::Pinned);
@@ -140,7 +199,11 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                     },
                 }
             }
-            if rights.get().edit { Button { on_click: edit, "Change name and topic" } }
+            if rights.get().edit {
+                Button { on_click: edit, "Change name and topic" }
+                Button { on_click: move || pick_photo(change_picture), "Change the picture" }
+            }
+            if rights.get().access { Button { on_click: access, "Who can join and read" } }
             Notify { room: room.get() }
             Row {
                 wrap: true,
@@ -148,6 +211,9 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                 Button { on_click: search, "Search" }
                 Button { on_click: threads, "Threads" }
                 Button { on_click: pinned, "Pinned messages" }
+                Button { on_click: files, "Files" }
+                Button { on_click: link, "Copy a link" }
+                Button { on_click: to_space, "Add to a space" }
             }
             match people.get() {
                 Load::Loading => { Spinner { label: "Loading the people" } }
@@ -159,7 +225,13 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                             grow: 1,
                             font_size: size::BODY,
                             weight: Weight::Semibold,
-                            text: format!("People ({})", people.len()),
+                            text: format!(
+                                "People ({})",
+                                people
+                                    .iter()
+                                    .filter(|person| person.standing == Standing::Member)
+                                    .count()
+                            ),
                         }
                         if rights.get().invite { Button { on_click: invite, "Invite" } }
                     }
@@ -169,19 +241,22 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                                 account: account.get(),
                                 room: room.get(),
                                 person: person,
-                                may_remove: rights.get().remove,
+                                rights: rights.get(),
                             }
                         }
                     }
                 }
             }
+            Button { on_click: report, "Report the room" }
             Button { on_click: leave, "Leave the room" }
         }
     }
 }
 
 async fn load(room: &Room) -> Result<(Vec<Person>, Rights), Error> {
-    let mut members = room.members(RoomMemberships::ACTIVE).await?;
+    let mut members = room
+        .members(RoomMemberships::ACTIVE | RoomMemberships::KNOCK | RoomMemberships::BAN)
+        .await?;
     let own = members
         .iter()
         .find(|member| member.is_account_user())
@@ -189,6 +264,9 @@ async fn load(room: &Room) -> Result<(Vec<Person>, Rights), Error> {
             edit: own.can_send_state(StateEventType::RoomName),
             invite: own.can_invite(),
             remove: own.can_kick(),
+            ban: own.can_ban(),
+            roles: own.can_send_state(StateEventType::RoomPowerLevels),
+            access: own.can_send_state(StateEventType::RoomJoinRules),
         });
     members.sort_by_key(|member| {
         (
@@ -209,14 +287,26 @@ fn person(member: &RoomMember) -> Person {
         picture: member.avatar_url().map(ToOwned::to_owned),
         role: match (member.membership(), member.can_kick()) {
             (MembershipState::Invite, _) => "Invited",
+            (MembershipState::Knock, _) => "Asks to join",
+            (MembershipState::Ban, _) => "Banned",
             (_, true) => "Looks after the room",
             _ => "",
+        },
+        level: match member.power_level() {
+            UserPowerLevel::Int(level) => level.into(),
+            // Those who made the room stand over everybody.
+            _ => i64::MAX,
+        },
+        standing: match member.membership() {
+            MembershipState::Knock => Standing::Asks,
+            MembershipState::Ban => Standing::Banned,
+            _ => Standing::Member,
         },
     }
 }
 
 #[component]
-fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> impl IntoView {
+fn Member(account: Account, room: Room, person: Person, rights: Rights) -> impl IntoView {
     let client = room.client();
     let me = *room.own_user_id() == person.id;
     let detail = if person.role.is_empty() {
@@ -238,6 +328,7 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
         let (client, name, detail, picture) = shown.get();
         ux! { Line { client: client, name: name, detail: detail, picture: picture } }
     };
+    let (level, standing) = (person.level, person.standing);
     let here = stored((account, room, person));
     let busy = signal(false);
     let write = move || {
@@ -278,13 +369,68 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
             },
         )
     };
+    let ignore = move || {
+        let (account, _, person) = here.get();
+        confirm(
+            "Ignore this person?",
+            "You see nothing more of them, in any room. They are not told.",
+            move || {
+                let (client, id) = (account.client.clone(), person.id.clone());
+                run(busy, PROBLEM, async move {
+                    Ok(client.account().ignore_user(&id).await?)
+                })
+            },
+        )
+    };
+    let ban = move |wanted: bool| {
+        run(busy, PROBLEM, async move {
+            let (_, room, person) = here.get();
+            if wanted {
+                room.ban_user(&person.id, None).await?;
+            } else {
+                room.unban_user(&person.id, None).await?;
+            }
+            Ok(())
+        })
+    };
+    let admit = move || {
+        run(busy, PROBLEM, async move {
+            let (_, room, person) = here.get();
+            Ok(invite_to(&room, &person.id).await?)
+        })
+    };
+    let set_level = move |level: i32| {
+        run(busy, PROBLEM, async move {
+            let (_, room, person) = here.get();
+            room.update_power_levels(vec![(&person.id, level.into())])
+                .await?;
+            Ok(())
+        })
+    };
     let actions = move || {
         let mut actions = Vec::new();
-        if !me {
-            actions.push(MenuItem::new("Write a message", write));
-            actions.push(MenuItem::new("Compare emojis", verify));
-            if may_remove {
+        match standing {
+            Standing::Asks if rights.invite => actions.push(MenuItem::new("Let them in", admit)),
+            Standing::Banned if rights.ban => {
+                actions.push(MenuItem::new("Lift the ban", move || ban(false)));
+            }
+            _ => {}
+        }
+        actions.push(MenuItem::new("Write a message", write));
+        actions.push(MenuItem::new("Compare emojis", verify));
+        if standing == Standing::Member && rights.roles && level != i64::MAX {
+            for (name, wanted) in [("Administrator", 100), ("Moderator", 50), ("Member", 0)] {
+                let item = MenuItem::new(name, move || set_level(wanted));
+                actions.push(item.checked(level == i64::from(wanted)));
+            }
+        }
+        actions.push(MenuItem::new("Ignore", ignore).destructive());
+        if standing != Standing::Banned {
+            if rights.remove {
                 actions.push(MenuItem::new("Remove from the room", remove).destructive());
+            }
+            if rights.ban {
+                actions.push(MenuItem::new("Ban", move || ban(true)).destructive());
             }
         }
         actions

@@ -835,3 +835,100 @@ fn finds_an_encrypted_message() {
         phone.see("The key is under the flowerpot");
     });
 }
+
+#[test]
+fn looks_after_a_room() {
+    on_a_phone(|| {
+        let (phone, _friend, room) = chatting();
+        assert!(phone.0.click("About this room"));
+        phone.wait("the rights", |app| app.click("Who can join and read"));
+        assert!(phone.0.choose("Anybody can ask to join"));
+        assert!(phone.0.tap("Save"));
+        phone.wait("the rule", |_| {
+            matches!(
+                room.join_rule(),
+                Some(matrix_sdk::ruma::room::JoinRule::Knock)
+            )
+        });
+        phone.wait("the way back", |app| {
+            app.buttons().contains(&"Leave the room".to_owned())
+        });
+
+        // A third person asks, and is let in.
+        let guest = Friend::new();
+        let id = room.room_id().to_owned();
+        TOKIO
+            .block_on(guest.client.knock(id.clone().into(), None, Vec::new()))
+            .unwrap();
+        phone.see("Asks to join");
+        assert!(phone.0.choose("Let them in"));
+        phone.wait("the invitation", |_| {
+            !guest.client.invited_rooms().is_empty()
+        });
+    });
+}
+
+#[test]
+fn makes_a_space_and_sorts_the_rooms() {
+    on_a_phone(|| {
+        let (phone, ..) = chatting();
+        assert!(phone.0.back());
+        assert!(phone.0.click("New chat"));
+        assert!(phone.0.click("Create a space"));
+        assert!(phone.0.type_text("Name", "Family"));
+        assert!(phone.0.tap("Create the space"));
+        phone.wait("the space in the menu", |app| app.choose("Family"));
+        phone.see("Nothing here");
+
+        assert!(phone.0.choose("All rooms"));
+        phone.see("Friend".to_lowercase().as_str());
+        assert!(phone.0.choose("Favourite"));
+        assert!(phone.0.choose("Favourites"));
+        phone.see("friend-");
+        assert!(phone.0.choose("Low priority"));
+    });
+}
+
+#[test]
+fn looks_after_the_account() {
+    on_a_phone(|| {
+        let me = Friend::new();
+        let phone = Phone::sign_in(&me.name, PASSWORD);
+        phone.see("No rooms yet");
+        assert!(phone.0.click("Accounts"));
+        phone.wait("the settings", |app| app.click("Settings"));
+        phone.wait("the name", |app| app.type_text("Your name", "Ada"));
+        assert!(phone.0.tap("Save the name"));
+        phone.wait("the new name on the server", |_| {
+            let name = TOKIO.block_on(me.client.account().get_display_name());
+            name.unwrap().as_deref() == Some("Ada")
+        });
+
+        // The other session of the same account is ended from here.
+        phone.wait("the button", |app| app.tap("Devices"));
+        phone.see("this device");
+        let other = me.client.device_id().unwrap().to_string();
+        let texts = phone.0.texts();
+        assert!(
+            texts.iter().any(|text| text.contains("onfirmed")),
+            "{texts:?}"
+        );
+        assert!(phone.0.tap(&other));
+        assert!(phone.0.type_text("Your password", PASSWORD));
+        assert!(phone.0.click("Sign it out"));
+        phone.wait("one device", |app| !app.texts().contains(&other));
+
+        assert!(phone.0.back());
+        phone.wait("the button", |app| app.tap("Change the password"));
+        assert!(phone.0.type_text("The password you have", PASSWORD));
+        assert!(phone.0.type_text("A new password", "another-dev-password"));
+        assert!(phone.0.tap("Change the password"));
+        phone.see("Devices");
+
+        phone.wait("the button", |app| app.tap("Notifications"));
+        assert!(phone.0.type_text("A word", "tea"));
+        assert!(phone.0.tap("Add the word"));
+        phone.see("tea");
+        assert_eq!(phone.0.errors(), Vec::<String>::new());
+    });
+}

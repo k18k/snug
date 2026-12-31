@@ -2,6 +2,7 @@
 //! authentication"): for a new account, or for new identity keys.
 
 use matrix_sdk::{
+    Client,
     reqwest::Url,
     ruma::{
         UserId,
@@ -68,6 +69,28 @@ pub async fn answer(
             }
         },
     )
+}
+
+/// Does something that the server wants the password for: it says so in the answer to the first try.
+pub async fn with_password<T, W: Future<Output = matrix_sdk::Result<T>>>(
+    client: &Client,
+    password: &str,
+    work: impl Fn(Option<AuthData>) -> W,
+) -> Result<T, Error> {
+    let user = client.user_id().ok_or("Sign in first.")?;
+    let mut auth = None;
+    loop {
+        match work(auth.take()).await {
+            Ok(done) => return Ok(done),
+            Err(error) => {
+                let Some(info) = error.as_uiaa_response() else {
+                    return Err(error.into());
+                };
+                let answers = Answers::Password { user, password };
+                auth = Some(answer(info, &client.homeserver(), &answers).await?);
+            }
+        }
+    }
 }
 
 /// Opens a page of the server, and waits until the user says that they are done there.
