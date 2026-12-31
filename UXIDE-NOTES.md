@@ -17,6 +17,15 @@ What Snug had to work around in Uxide 0.9, for fixing it upstream.
   `ios.rs` gives the number to `CALayer.cornerRadius` as it is, and UIKit does not limit it; Android
   and browsers do. `min(radius, width / 2, height / 2)` at layout would make them equal. Snug gives
   its pills a fixed height and half of it as the radius.
+- **A row of a `List` can keep old content on iOS** when one signal changes both the items and the
+  `count`. `count` calls `reloadData` in the middle of the update; that sets the index of a reused
+  row, which starts an update inside the update, and an effect of another row that was still
+  waiting is lost. Seen in a chat that loaded older messages: a message was there twice and its
+  neighbour not at all, in about four of five runs. Snug changes the count in a signal of its own
+  after the items (src/rows.rs). Calling `reloadData` after the update would solve it for all.
+- **A `multiline` field is three lines high at least on iOS**, also when it is `bare`; Android gives
+  one line there. A chat wants one that grows up to a limit and then scrolls. Snug estimates the
+  lines and sets the `height` (`field_height` in src/composer.rs).
 - **Android needs `CC_…` and `AR_…`** for crates with C code; Uxide sets only the linker. See
   dev/android-env.sh.
 - **`data_dir()` works on the main thread only.**

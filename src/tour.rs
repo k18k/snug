@@ -20,6 +20,15 @@ mod tests {
         app.tap("Sign in").await;
         app.see("General").await;
         app.screenshot("3-rooms").await;
+        app.tap("General").await;
+        app.see("Attach").await;
+        app.screenshot("5-room").await;
+        app.type_into("Message", "Count me in").await;
+        app.screenshot("6-writing").await;
+        app.tap("Send").await;
+        app.see("Count me in").await;
+        app.screenshot("7-sent").await;
+        app.back().await;
         app.tap("Accounts").await;
         app.see("@admin:localhost").await;
         app.screenshot("4-accounts").await;

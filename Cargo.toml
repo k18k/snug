@@ -9,6 +9,8 @@ matrix-sdk = { version = "0.21.0", features = ["bundled-sqlite"] }
 matrix-sdk-ui = "0.21.0"
 futures-util = "0.3"
 getrandom = "0.4"
+# The size of a picture that is sent, so that others can leave room for it.
+imagesize = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "sync"] }

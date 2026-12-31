@@ -14,3 +14,10 @@ platforms = ["ios", "android"]
 scheme = "io.github.k18k.snug"
 # Everything else in this folder ships with the app: asset("images/empty.png").
 assets = "assets"
+
+[ios]
+
+[ios.info]
+NSCameraUsageDescription = "Takes photos that you send, and shows you to others in a call."
+NSMicrophoneUsageDescription = "Lets others hear you in a call."
+NSLocalNetworkUsageDescription = "Connects to a Matrix server in your own network."

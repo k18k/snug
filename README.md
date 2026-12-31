@@ -34,6 +34,14 @@ Android needs two things more:
   adb reverse tcp:8008 tcp:8008 && adb reverse tcp:8009 tcp:8009
   ```
 
+A real phone on the same Wi-Fi reaches the first server at `http://<address of this computer>:8008`,
+with a password only: SSO and OAuth send the browser to `localhost`. Open the port for it, in a
+network you trust, because everybody in it can then sign in as `admin`:
+
+```sh
+(cd dev/homeserver && BIND=0.0.0.0 docker compose up -d) && ipconfig getifaddr en0
+```
+
 `cargo test` runs the tests without a device, and `uxide test ios android` walks through the app on
 a simulator and an emulator. Both need the servers.
 

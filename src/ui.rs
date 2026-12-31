@@ -28,6 +28,8 @@ pub const LIME: Color = Color::Custom("lime");
 pub const INK: Color = Color::Custom("ink");
 /// The bubbles of others, and the ground of fields and pictures.
 pub const SOFT: Color = Color::Custom("soft");
+/// The bubbles of the user.
+pub const OWN: Color = Color::Custom("own");
 
 pub fn set_colors() {
     set_theme(
@@ -44,6 +46,17 @@ pub fn set_colors() {
             .custom("lime", 0xD3FF4A, 0xD3FF4A)
             .custom("ink", 0x16161A, 0x16161A),
     );
+}
+
+/// A value of the SDK for `match` and `if let` in `ux!`. They compare what they get to see whether
+/// it has changed, which these types cannot say; every new one counts as a change.
+#[derive(Clone)]
+pub struct Fixed<T>(pub T);
+
+impl<T> PartialEq for Fixed<T> {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
 }
 
 /// The mark of brand/icon.svg, in a square of 72 points.

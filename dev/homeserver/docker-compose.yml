@@ -3,7 +3,8 @@
 #   docker compose down      stop them     (add -v to also delete all accounts and rooms)
 #   ./seed.sh                create the test accounts
 # The apps reach them at the same addresses as this computer. The Android emulator needs
-# `adb reverse tcp:8008 tcp:8008` and `adb reverse tcp:8009 tcp:8009` for that.
+# `adb reverse tcp:8008 tcp:8008` and `adb reverse tcp:8009 tcp:8009` for that. For a phone on the
+# same Wi-Fi: `BIND=0.0.0.0 docker compose up -d`, see README.md.
 #   http://localhost:8008    signs in with a password, or with SSO (always the same test user)
 #   http://localhost:8009    signs in with OAuth, in the browser
 name: matrix-dev
@@ -30,7 +31,7 @@ services:
   homeserver:
     <<: *homeserver
     ports:
-      - 127.0.0.1:8008:8008
+      - ${BIND:-127.0.0.1}:8008:8008
       - 127.0.0.1:5556:5556 # sso, which shares the network of this one
     configs: [identity-provider.toml]
     volumes:

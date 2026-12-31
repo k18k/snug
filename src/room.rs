@@ -1,0 +1,363 @@
+//! One room: the conversation, or the question whether to join.
+
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use matrix_sdk::{Room, RoomState, ruma::api::client::receipt::create_receipt::v3::ReceiptType};
+use matrix_sdk_ui::timeline::{
+    RoomExt, Timeline, TimelineItem, TimelineItemKind, TimelineReadReceiptTracking,
+    VirtualTimelineItem,
+};
+use uxide::prelude::*;
+
+use crate::{
+    account::Account,
+    composer::{Composer, Draft},
+    describe,
+    error::{Error, explain},
+    media::Avatar,
+    message::{Aside, Message},
+    rooms,
+    rows::Rows,
+    ui::{Fixed, MainButton, Notice, Waiting, size, space},
+};
+
+/// How many older messages come at a time.
+const PAGE: u16 = 30;
+
+/// An entry of the conversation. The SDK makes a new one for every change.
+#[derive(Clone)]
+pub struct Item(pub Arc<TimelineItem>);
+
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What everything in a conversation needs.
+#[derive(Clone)]
+pub struct Chat {
+    pub timeline: Arc<Timeline>,
+    pub draft: Signal<Draft>,
+}
+
+impl PartialEq for Chat {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.timeline, &other.timeline)
+    }
+}
+
+pub fn open(account: &Account, room: Room) {
+    let account = account.clone();
+    push(
+        &rooms::name(&room),
+        move || ux! { RoomScreen { account: account.clone(), room: room.clone() } },
+    );
+}
+
+#[component]
+fn RoomScreen(account: Account, room: Room) -> impl IntoView {
+    let title = signal(rooms::name(&room));
+    let invited = signal(room.state() == RoomState::Invited);
+    set_title(move || title.get());
+    let mut changes = room.subscribe_info();
+    let (watched, room) = (room.clone(), stored(room));
+    spawn(async move {
+        while changes.next().await.is_some() {
+            title.set(rooms::name(&watched));
+            invited.set(watched.state() == RoomState::Invited);
+        }
+    });
+    let account = stored(account);
+    ux! {
+        if invited.get() {
+            Invitation { room: room.get() }
+        } else {
+            Conversation { account: account.get(), room: room.get() }
+        }
+    }
+}
+
+#[component]
+fn Invitation(room: Room) -> impl IntoView {
+    let busy = signal(false);
+    let who = signal(String::new());
+    let name = signal(rooms::name(&room));
+    let picture = signal(room.avatar_url());
+    let client = room.client();
+    let room = stored(room);
+    spawn(async move {
+        if let Ok(invite) = room.get().invite_details().await {
+            let inviter = invite.inviter.map_or_else(
+                || invite.inviter_id.to_string(),
+                |member| member.name().to_owned(),
+            );
+            who.set(format!("{inviter} invites you"));
+        }
+    });
+    let decide = move |join: bool| {
+        spawn(async move {
+            busy.set(true);
+            let room = room.get();
+            let done = if join {
+                room.join().await
+            } else {
+                room.leave().await
+            };
+            busy.set(false);
+            match done {
+                Ok(()) if join => {} // the screen follows the room
+                Ok(()) => pop(),
+                Err(error) => alert("That did not work", &explain(&error.into())),
+            }
+        })
+    };
+    ux! {
+        View {
+            grow: 1,
+            background: Color::Background,
+            padding: space::L,
+            gap: space::M,
+            justify: Justify::Center,
+            View {
+                align: Align::Center,
+                gap: space::S,
+                Avatar { client: client, name: name, picture: picture, size: 72 }
+                Text {
+                    font_size: size::HEADING,
+                    weight: Weight::Semibold,
+                    align: Align::Center,
+                    "{name}"
+                }
+                Text {
+                    font_size: size::BODY,
+                    color: Color::SecondaryText,
+                    align: Align::Center,
+                    "{who}"
+                }
+            }
+            MainButton { text: "Join", busy: busy, on_click: move || decide(true) }
+            Button { disabled: move || busy.get(), on_click: move || decide(false), "Decline" }
+        }
+    }
+}
+
+#[component]
+fn Conversation(account: Account, room: Room) -> impl IntoView {
+    let chat = signal(Load::<Chat>::Loading);
+    let items = Rows::<Item>::new();
+    let draft = signal(Draft::default());
+    spawn(async move {
+        if let Err(error) = follow(account, room, chat, items, draft).await {
+            chat.set(Load::Failed(explain(&error)));
+        }
+    });
+    ux! {
+        View {
+            grow: 1,
+            background: Color::Background,
+            match chat.get() {
+                Load::Loading => { Waiting {} }
+                Load::Failed(error) => {
+                    Notice { icon: icons::ALERT, title: "The messages did not load", text: error }
+                }
+                Load::Ready(chat) => { Messages { chat: chat, items: items } }
+            }
+        }
+    }
+}
+
+/// Builds the timeline and keeps the items as it says.
+async fn follow(
+    account: Account,
+    room: Room,
+    chat: Signal<Load<Chat>>,
+    items: Rows<Item>,
+    draft: Signal<Draft>,
+) -> Result<(), Error> {
+    // Sliding sync sends more of the rooms that are open.
+    account
+        .sync
+        .room_list_service()
+        .set_room_subscriptions(&[room.room_id()])
+        .await;
+    let timeline = room
+        .timeline_builder()
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+        .build()
+        .await?;
+    let timeline = Arc::new(timeline);
+    let (first, mut changes) = timeline.subscribe().await;
+    items.update(|items| *items = first.into_iter().map(Item).collect());
+    chat.set(Load::Ready(Chat {
+        timeline: timeline.clone(),
+        draft,
+    }));
+    spawn({
+        let timeline = timeline.clone();
+        async move { timeline.fetch_members().await }
+    });
+    while let Some(changes) = changes.next().await {
+        items.update(|items| {
+            for change in changes {
+                change.map(Item).apply(items);
+            }
+        });
+    }
+    Ok(())
+}
+
+#[component]
+fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
+    let loading = signal(false);
+    let timeline = stored(chat.timeline.clone());
+    let begins = memo(move || {
+        items.with(|items| {
+            items
+                .front()
+                .is_some_and(|first| first.0.is_timeline_start())
+        })
+    });
+    let older = move || {
+        if loading.get_untracked() || begins.get_untracked() {
+            return;
+        }
+        loading.set(true);
+        spawn(async move {
+            // Without a connection the next look at the first message tries again.
+            let _ = timeline.get().paginate_backwards(PAGE).await;
+            loading.set(false);
+        });
+    };
+    older();
+
+    // Whoever sees the newest message has read it.
+    let newest = memo(move || items.with(|items| items.back().cloned()));
+    effect(move || {
+        if app_active() && newest.get().is_some() {
+            spawn(async move {
+                // It is sent again with the next message.
+                let _ = timeline.get().mark_as_read(ReceiptType::Read).await;
+            });
+        }
+    });
+
+    let typing = signal(String::new());
+    spawn({
+        let room = chat.timeline.room().clone();
+        async move {
+            let (_guard, mut changes) = room.subscribe_to_typing_notifications();
+            while let Ok(users) = changes.recv().await {
+                let mut names = Vec::new();
+                for user in users {
+                    let member = room.get_member_no_sync(&user).await.ok().flatten();
+                    names.push(member.map_or_else(
+                        || user.localpart().to_owned(),
+                        |member| member.name().to_owned(),
+                    ));
+                }
+                typing.set(match names.as_slice() {
+                    [] => String::new(),
+                    [one] => format!("{one} is typing"),
+                    [one, two] => format!("{one} and {two} are typing"),
+                    _ => "Several people are typing".into(),
+                });
+            }
+        }
+    });
+
+    let row_chat = stored(chat.clone());
+    ux! {
+        if loading.get() {
+            View {
+                padding: space::S,
+                align: Align::Center,
+                Spinner { label: "Loading older messages" }
+            }
+        }
+        List {
+            grow: 1,
+            stick_to_end: true,
+            separators: false,
+            row_padding: 0,
+            count: move || items.count(),
+            row: move |index: Signal<usize>| {
+                effect(move || {
+                    if index.get() == 0 {
+                        older()
+                    }
+                });
+                // One signal for both: with two, the row could be built again with a new
+                // neighbour and the old message, and keep it.
+                let shown = memo(move || {
+                    items.with(|items| {
+                        let index = index.get();
+                        let sender = |index: usize| {
+                            let event = items.get(index)?.0.as_event()?;
+                            event.content().as_msglike().map(|_| event.sender())
+                        };
+                        // The first of several messages of a person says who it is.
+                        let begins_group = index == 0 || sender(index) != sender(index - 1);
+                        items.get(index).map(|item| (item.clone(), begins_group))
+                    })
+                });
+                ux! {
+                    if let Some((item, begins_group)) = shown.get() {
+                        Entry { chat: row_chat.get(), item: item, begins_group: begins_group }
+                    }
+                }
+            },
+        }
+        if !typing.with(String::is_empty) {
+            View {
+                padding_x: space::M,
+                padding_top: space::XS,
+                Text { font_size: size::SMALL, color: Color::SecondaryText, "{typing}" }
+            }
+        }
+        Composer { chat: chat }
+    }
+}
+
+/// One entry of the timeline: a message, or a line about anything else.
+#[component]
+fn Entry(chat: Chat, item: Item, begins_group: bool) -> impl IntoView {
+    let item = stored(item.0);
+    let message = move || {
+        item.with(|item| {
+            item.as_event()
+                .filter(|event| event.content().as_msglike().is_some())
+                .cloned()
+                .map(Fixed)
+        })
+    };
+    ux! {
+        if let Some(event) = message() {
+            Message { chat: chat.clone(), event: event.0, begins_group: begins_group }
+        } else {
+            Aside { text: item.with(|item| aside(item.kind())) }
+        }
+    }
+}
+
+fn aside(item: &TimelineItemKind) -> String {
+    match item {
+        TimelineItemKind::Event(event) => describe::content(
+            &describe::sender(event.sender(), event.sender_profile()),
+            event.content(),
+        ),
+        TimelineItemKind::Virtual(VirtualTimelineItem::DateDivider(day)) => {
+            let day = Date::at(describe::milliseconds(*day));
+            if day == Date::today() {
+                "Today".into()
+            } else {
+                format::date_as(day, DateStyle::Long)
+            }
+        }
+        TimelineItemKind::Virtual(VirtualTimelineItem::ReadMarker) => "New messages".into(),
+        TimelineItemKind::Virtual(VirtualTimelineItem::TimelineStart) => {
+            "This is where the room begins".into()
+        }
+    }
+}

@@ -3,11 +3,15 @@
 
 mod account;
 mod accounts;
+mod composer;
 mod describe;
 mod error;
 mod media;
+mod message;
 mod profile;
+mod room;
 mod rooms;
+mod rows;
 mod sign_in;
 #[cfg(test)]
 mod tests;

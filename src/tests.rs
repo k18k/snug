@@ -5,9 +5,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+use matrix_sdk::{
+    Client, Room,
+    config::SyncSettings,
+    deserialized_responses::TimelineEvent,
+    room::MessagesOptions,
+    ruma::{
+        OwnedEventId, TransactionId, UserId,
+        api::client::{
+            account::register,
+            uiaa::{AuthData, RegistrationToken},
+        },
+        events::room::message::RoomMessageEventContent,
+    },
+};
 use uxide::headless::Headless;
 
-use crate::{App, Tokio};
+use crate::{App, TOKIO, Tokio};
 
 const PASSWORD_SERVER: &str = "http://localhost:8008";
 const OAUTH_SERVER: &str = "http://localhost:8009";
@@ -49,6 +63,10 @@ impl Phone {
             std::thread::sleep(Duration::from_millis(10));
             self.0.advance(10);
             self.0.reply_native("Secrets.set", ());
+            // Without a device a list has five rows on the screen. The newest are the last.
+            if let Some(count) = self.0.list_counts().first() {
+                self.0.scroll_list_to(count.saturating_sub(5));
+            }
         }
     }
 
@@ -156,7 +174,7 @@ fn creates_an_account() {
         phone.wait("the way to an account", |app| {
             app.click("Create an account")
         });
-        let name = format!("test-{}", matrix_sdk::ruma::TransactionId::new());
+        let name = format!("test-{}", TransactionId::new());
         assert!(phone.0.type_text("New user name", &name));
         assert!(phone.0.type_text("New password", "a-long-dev-password"));
         assert!(
@@ -172,7 +190,7 @@ fn creates_an_account() {
 /// Plays the user in the browser: opens a page, fills in its forms, and gives the link of the app
 /// that it ends with.
 fn browse(page: &str) -> String {
-    let jar = std::env::temp_dir().join(matrix_sdk::ruma::TransactionId::new().as_str());
+    let jar = std::env::temp_dir().join(TransactionId::new().as_str());
     let curl = |arguments: &[&str]| {
         let mut curl = Command::new("curl");
         curl.arg("-siL").arg("-b").arg(&jar).arg("-c").arg(&jar);
@@ -274,5 +292,126 @@ fn signs_in_with_sso() {
         let back = browse(&page);
         assert!(phone.0.open_link(&back), "{back}");
         phone.see("No rooms yet");
+    });
+}
+
+const PASSWORD: &str = "a-long-dev-password";
+
+/// Another person, who uses matrix-sdk without an app.
+struct Friend {
+    client: Client,
+    name: String,
+}
+
+impl Friend {
+    /// Makes a new account.
+    fn new() -> Self {
+        TOKIO.block_on(async {
+            let client = Client::new(PASSWORD_SERVER.parse().unwrap()).await.unwrap();
+            let name = format!("friend-{}", TransactionId::new());
+            let mut request = register::v3::Request::new();
+            request.username = Some(name.clone());
+            request.password = Some(PASSWORD.into());
+            let asked = client
+                .matrix_auth()
+                .register(request.clone())
+                .await
+                .unwrap_err();
+            let mut token = RegistrationToken::new("dev-token".into());
+            token.session = asked.as_uiaa_response().unwrap().session.clone();
+            request.auth = Some(AuthData::RegistrationToken(token));
+            client.matrix_auth().register(request).await.unwrap();
+            let syncing = client.clone();
+            tokio::spawn(async move { syncing.sync(SyncSettings::default()).await });
+            Self { client, name }
+        })
+    }
+
+    /// Opens an encrypted chat with somebody.
+    fn chat(&self, with: &UserId) -> Room {
+        TOKIO.block_on(self.client.create_dm(with)).unwrap()
+    }
+
+    fn say(&self, room: &Room, text: &str) -> OwnedEventId {
+        let message = RoomMessageEventContent::text_plain(text);
+        TOKIO.block_on(async { room.send(message).await.unwrap().response.event_id })
+    }
+
+    /// Waits until this person can read something in the room.
+    fn hears(&self, room: &Room, phone: &Phone, wanted: &str) {
+        phone.wait(&format!("the friend to hear {wanted}"), |_| {
+            let messages = TOKIO.block_on(room.messages(MessagesOptions::backward()));
+            let said = messages
+                .unwrap()
+                .chunk
+                .into_iter()
+                .find(|said| said.raw().json().get().contains(wanted));
+            // Reactions are the one thing that Matrix sends in the open.
+            let secret = |said: &TimelineEvent| {
+                said.encryption_info().is_some() || said.raw().json().get().contains("m.reaction")
+            };
+            said.inspect(|said| assert!(secret(said), "it was not encrypted"))
+                .is_some()
+        });
+    }
+}
+
+/// Somebody with Snug, invited to an encrypted chat with a friend, who has joined it.
+fn chatting() -> (Phone, Friend, Room) {
+    let (me, friend) = (Friend::new(), Friend::new());
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("No rooms yet");
+    let room = friend.chat(me.client.user_id().unwrap());
+    phone.see("invites you");
+    assert!(phone.0.select_row(0));
+    phone.wait("the question", |app| app.tap("Join"));
+    phone.wait("the field", |app| app.type_text("Message", ""));
+    (phone, friend, room)
+}
+
+#[test]
+fn an_encrypted_conversation() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        friend.say(&room, "Tea at five?");
+        phone.see("Tea at five?");
+
+        assert!(phone.0.type_text("Message", "Yes, gladly"));
+        assert!(phone.0.click("Send"));
+        phone.see("Yes, gladly");
+        friend.hears(&room, &phone, "Yes, gladly");
+    });
+}
+
+#[test]
+fn replies_reacts_edits_and_deletes() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        friend.say(&room, "Tea at five?");
+        phone.see("Tea at five?");
+        assert!(phone.0.choose("❤️"));
+        phone.see("❤️ 1");
+        friend.hears(&room, &phone, "❤️");
+
+        assert!(phone.0.choose("Reply"));
+        phone.see("Reply to friend-");
+        assert!(phone.0.type_text("Message", "At six"));
+        assert!(phone.0.click("Send"));
+        friend.hears(&room, &phone, "At six");
+        phone.wait("the reply to be sent", |app| {
+            !app.texts().contains(&"sending".to_owned())
+        });
+
+        assert!(phone.0.choose("Edit"));
+        phone.see("Edit the message");
+        assert!(phone.0.type_text("Message", "At seven"));
+        assert!(phone.0.click("Send"));
+        phone.see("At seven");
+        phone.see("edited");
+        friend.hears(&room, &phone, "At seven");
+
+        assert!(phone.0.choose("Delete"));
+        assert!(phone.0.answer_dialog(true));
+        phone.see("Message deleted");
     });
 }

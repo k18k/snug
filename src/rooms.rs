@@ -25,6 +25,8 @@ use crate::{
     error::{Error, explain},
     media::Avatar,
     profile::Profiles,
+    room,
+    rows::Rows,
     ui::{INK, LIME, Notice, SearchField, Waiting, size, space},
 };
 
@@ -146,35 +148,34 @@ pub fn Rooms(account: Account) -> impl IntoView {
 
 #[component]
 fn RoomList(account: Account) -> impl IntoView {
-    let rooms = signal(Load::<Vec<Summary>>::Loading);
+    let rooms = Rows::<Summary>::new();
+    let loaded = signal(Load::<()>::Loading);
     let search = signal(String::new());
     let offline = signal(false);
     // The furthest row that was on the screen: the list grows before the user gets to its end.
     let furthest = signal(0_usize);
-    let client = stored(account.client.clone());
-
     let mut state = account.sync.state();
+    let queue = account.client.clone();
     spawn(async move {
-        offline.set(matches!(state.get(), State::Offline));
-        while let Some(state) = state.next().await {
-            offline.set(matches!(state, State::Offline));
+        let mut now = Some(state.get());
+        while let Some(state_now) = now {
+            offline.set(matches!(state_now, State::Offline));
+            if matches!(state_now, State::Running) {
+                // A message that failed without a connection has stopped the queue.
+                queue.send_queue().set_enabled(true).await;
+            }
+            now = state.next().await;
         }
     });
+    let account = stored(account);
     spawn(async move {
-        if let Err(error) = follow(account, rooms, search, furthest).await {
-            rooms.set(Load::Failed(explain(&error)));
+        if let Err(error) = follow(account.get(), rooms, loaded, search, furthest).await {
+            loaded.set(Load::Failed(explain(&error)));
         }
     });
 
-    let count = memo(move || {
-        rooms.with(|rooms| match rooms {
-            Load::Ready(rooms) => Load::Ready(rooms.len()),
-            Load::Loading => Load::Loading,
-            Load::Failed(error) => Load::Failed(error.clone()),
-        })
-    });
-    let has_rooms = memo(move || match count.get() {
-        Load::Ready(count) => Load::Ready(count > 0),
+    let has_rooms = memo(move || match loaded.get() {
+        Load::Ready(()) => Load::Ready(rooms.count() > 0),
         Load::Loading => Load::Loading,
         Load::Failed(error) => Load::Failed(error),
     });
@@ -224,26 +225,28 @@ fn RoomList(account: Account) -> impl IntoView {
                         grow: 1,
                         separators: false,
                         row_padding: 0,
-                        count: move || {
-                            if let Load::Ready(count) = count.get() {
-                                count
-                            } else {
-                                0
-                            }
-                        },
+                        count: move || rooms.count(),
                         row: move |index: Signal<usize>| {
                             effect(move || {
                                 if index.get() > furthest.get_untracked() {
                                     furthest.set(index.get())
                                 }
                             });
-                            let room = memo(move || {
-                                rooms.with(|rooms| match rooms {
-                                    Load::Ready(rooms) => rooms.get(index.get()).cloned(),
-                                    Load::Loading | Load::Failed(_) => None,
-                                })
-                            });
-                            ux! { RoomRow { client: client.get(), room: room } }
+                            ux! {
+                                RoomRow {
+                                    client: account.get().client,
+                                    room: memo(move || rooms.get(index.get())),
+                                }
+                            }
+                        },
+                        on_select: move |index: usize| {
+                            let account = account.get();
+                            if let Some(room) = rooms
+                                .get(index)
+                                .and_then(|room| account.client.get_room(&room.id))
+                            {
+                                room::open(&account, room);
+                            }
                         },
                     }
                 }
@@ -255,7 +258,8 @@ fn RoomList(account: Account) -> impl IntoView {
 /// Keeps the list as the server and the search field say.
 async fn follow(
     account: Account,
-    shown: Signal<Load<Vec<Summary>>>,
+    shown: Rows<Summary>,
+    loaded: Signal<Load<()>>,
     search: Signal<String>,
     furthest: Signal<usize>,
 ) -> Result<(), Error> {
@@ -281,14 +285,8 @@ async fn follow(
         }
     });
     effect(move || {
-        let loaded = shown.with_untracked(|rooms| {
-            if let Load::Ready(rooms) = rooms {
-                rooms.len()
-            } else {
-                0
-            }
-        });
-        if furthest.get() + PAGE / 2 > loaded {
+        // Only a new furthest row asks for more, not the rooms that come.
+        if furthest.get() + PAGE / 2 > uxide::untrack(|| shown.count()) {
             control.add_one_page();
         }
     });
@@ -298,7 +296,7 @@ async fn follow(
         for change in changes {
             change.apply(&mut rooms);
         }
-        if rooms.is_empty() && matches!(shown.get_untracked(), Load::Loading) {
+        if rooms.is_empty() && matches!(loaded.get_untracked(), Load::Loading) {
             // Nothing yet says something only after the server has answered. The list hears of
             // that from sliding sync, and the client from both kinds.
             let mut state = list.loading_state();
@@ -306,9 +304,9 @@ async fn follow(
                 async { while let Some(RoomListLoadingState::NotLoaded) = state.next().await {} };
             select(pin!(listed), pin!(account.client.wait_for_sync())).await;
         }
-        shown.set(Load::Ready(
-            join_all(rooms.iter().map(|room| Summary::of(room))).await,
-        ));
+        let summaries = join_all(rooms.iter().map(|room| Summary::of(room))).await;
+        shown.update(|rooms| *rooms = summaries.into());
+        loaded.set(Load::Ready(()));
     }
     Ok(())
 }
@@ -396,7 +394,13 @@ fn Badge(text: String) -> impl IntoView {
             padding_x: 7,
             align: Align::Center,
             justify: Justify::Center,
-            Text { font_size: size::SMALL, max_scale: 1, weight: Weight::Semibold, color: INK, "{text}" }
+            Text {
+                font_size: size::SMALL,
+                max_scale: 1,
+                weight: Weight::Semibold,
+                color: INK,
+                "{text}"
+            }
         }
     }
 }
