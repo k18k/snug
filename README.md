@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="The Snug icon: a speech bubble with a keyhole"></p>
+<p align="center"><img src="assets/icon.png" width="128" alt="The Snug icon: a dot held in one slim line"></p>
 
 # Snug
 

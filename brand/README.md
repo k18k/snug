@@ -15,35 +15,39 @@ idea of the app: a quiet place to talk, where only the people in the room can he
 
 ## Icon
 
-`icon.svg` is the source; `../assets/icon.png` is made from it (1024 × 1024) and is what the app
-uses. A speech bubble shaped like the door of a small room, with a keyhole: a conversation behind
-a closed door.
+`icon.svg` is the source; `../assets/icon.png` is made from it with
+`sips -s format png brand/icon.svg --out assets/icon.png` (1024 × 1024) and is what the app uses.
 
-The glyph stays well inside the middle two thirds of the square, so the round and rounded masks
-of Android and iOS never cut it.
+One slim line that holds a dot: somebody in an arm, a ball that fits its cup. One arm is longer, so
+the mark is never a letter and leans like a gesture. There is no speech bubble, because every other
+messenger has one.
+
+- Two flat shapes, ink on lime. No gradient, no shadow: the system adds its own depth.
+- On a dark ground the same mark is lime on ink. It has no other colours.
+- The mark stays inside the middle two thirds of the square, so no mask of a phone cuts it.
 
 ## Colours
 
-Warm lamplight on a dark plum wall. One accent, used for what can be pressed and for your own
-messages.
+Ink and one loud lime. The lime is for your own messages, for what is new, and in dark mode for
+what can be pressed. Everything else is quiet.
 
 | Role | Light | Dark |
 |---|---|---|
-| Background | `#FBF6EF` | `#1C1620` |
-| Surface (cards, bars) | `#FFFFFF` | `#2B2233` |
-| Text | `#2B2233` | `#F4ECE2` |
-| Secondary text | `#6B5E73` | `#B5A8BC` |
-| Accent | `#A84B08` | `#FFB454` |
-| Text on accent | `#FFFFFF` | `#2B2233` |
-| Own message bubble | `#FFE6C2` | `#553409` |
-| Other message bubble | `#F0E7DC` | `#382D41` |
-| Danger | `#B3261E` | `#F2B8B5` |
+| Background | `#F7F7F4` | `#101013` |
+| Surface (cards, bars) | `#FFFFFF` | `#1C1C21` |
+| Text | `#16161A` | `#F5F5F2` |
+| Secondary text | `#5F5F68` | `#ABABB5` |
+| Accent | `#16161A` | `#D3FF4A` |
+| Text on accent | `#D3FF4A` | `#16161A` |
+| Own message bubble | `#D3FF4A` | `#343F14` |
+| Other message bubble | `#ECECE8` | `#2A2A31` |
+| Danger | `#B3261E` | `#FF8A80` |
 
-The icon uses the dark pair: `#FFB454` on `#2B2233`.
+Lime on white cannot be read, so in light mode it is only ever a ground with ink on it, never a
+text or an icon.
 
-Text, secondary text and the accent have a contrast of at least 4.5 : 1 (WCAG AA) on every
-background above, and so has danger on the background and the surface. The lowest is the accent on
-the other person's bubble in light mode, 4.7 : 1.
+Text, secondary text, the accent and danger have a contrast of at least 4.5 : 1 (WCAG AA) on every
+ground above that they stand on.
 
 ## Type
 
