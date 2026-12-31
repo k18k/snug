@@ -1,44 +1,31 @@
-//! Voice and video calls. Element Call makes them, in a web view: sound, picture and their
-//! encryption are its work (MatrixRTC over LiveKit). The widget driver of the SDK gives it what it
-//! needs of the room.
+//! Voice and video calls, on a screen of the app itself. A call goes on when the user leaves its screen; what
+//! makes it is in live.rs.
 
-use std::{cell::RefCell, sync::Arc};
+use std::cell::RefCell;
 
-use matrix_sdk::{
-    Room,
-    ruma::{
-        OwnedRoomId, TransactionId,
-        events::{MessageLikeEventType, StateEventType},
-    },
-    widget::{
-        Capabilities, CapabilitiesProvider, ClientProperties, EncryptionSystem, Filter, Intent,
-        MessageLikeEventFilter, VirtualElementCallWidgetConfig, VirtualElementCallWidgetProperties,
-        WidgetDriver, WidgetSettings,
-    },
-};
-use serde::Deserialize;
+use matrix_rtc_call::{CallEnd, CallStatus};
+use matrix_sdk::{Room, ruma::events::StateEventType};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uxide::prelude::*;
 
 use crate::{
     error::{Error, explain},
-    ui::{Fixed, INK, LIME, Notice, Waiting, size, space},
+    live::Live,
+    media::Avatar,
+    rooms,
+    ui::{INK, LIME, SOFT, size, space},
 };
 
-const ELEMENT_CALL: &str = app_value!("element_call");
-/// Element Call talks with the page around it. Here that is the same page, which hears its own words
-/// too and passes on only those that are for the app.
-const BRIDGE: &str = "
-    if (!window.isBridged) {
-        window.isBridged = true;
-        addEventListener('message', ({ data }) => {
-            const isOwn = data.api === (data.response ? 'toWidget' : 'fromWidget');
-            if (isOwn) uxide.post(JSON.stringify(data));
-        });
-        addEventListener('uxide', ({ detail }) => postMessage(JSON.parse(detail), location.origin));
-    }
-";
 const VIDEO: &str =
     "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z M15 11l6-3v8l-6-3";
+const MICROPHONE: &str =
+    "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z M5 11a7 7 0 0 0 14 0 M12 18v3";
+const MUTED: &str =
+    "M9 9v2a3 3 0 0 0 5 2 M15 10V6a3 3 0 0 0-6-1 M5 11a7 7 0 0 0 11 6 M19 11a7 7 0 0 1-1 4 M12 18v3 M4 4l16 16";
+const SPEAKER: &str = "M4 10v4h3l5 4V6l-5 4Z M15.5 9.5a4 4 0 0 1 0 5 M18 7a8 8 0 0 1 0 10";
+const BUTTON: f64 = 68.0;
+/// How long the end of a call stays on the screen, in milliseconds.
+const GOODBYE: u32 = 1500;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -46,31 +33,137 @@ pub enum Kind {
     Video,
 }
 
-/// Lets Element Call do what it asks for, except to read and write the messages of the room.
-struct NoMessages;
-
-impl CapabilitiesProvider for NoMessages {
-    async fn acquire_capabilities(&self, mut wanted: Capabilities) -> Capabilities {
-        let is_message = |filter: &Filter| {
-            use MessageLikeEventFilter as Event;
-            matches!(
-                filter,
-                Filter::MessageLike(
-                    Event::RoomMessageWithMsgtype(_)
-                        | Event::WithType(MessageLikeEventType::RoomMessage)
-                )
-            )
-        };
-        wanted.read.retain(|filter| !is_message(filter));
-        wanted.send.retain(|filter| !is_message(filter));
-        wanted
-    }
+#[derive(Clone, PartialEq)]
+enum Stage {
+    Connecting,
+    Calling,
+    /// Since this time, in milliseconds.
+    Talking(u64),
+    Reconnecting,
+    Over(String),
+    /// Stays on the screen until the user leaves it.
+    Failed(String),
 }
 
-/// What the app itself reads of the messages of Element Call.
-#[derive(Deserialize)]
-struct Said {
-    action: String,
+enum Order {
+    Join { room: Room, kind: Kind, answered: bool },
+    Mute(bool),
+    Speaker(bool),
+    Leave,
+}
+
+/// The one call of the phone.
+#[derive(Clone, Copy)]
+struct Current {
+    room: Signal<Option<Room>>,
+    stage: Signal<Stage>,
+    muted: Signal<bool>,
+    speaker: Signal<bool>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<(Current, UnboundedSender<Order>)>> = const { RefCell::new(None) };
+}
+
+fn current() -> Option<Current> {
+    CURRENT.with_borrow(|current| current.as_ref().map(|(current, _)| *current))
+}
+
+fn order(order: Order) {
+    CURRENT.with_borrow(|current| {
+        if let Some((_, orders)) = current {
+            let _ = orders.send(order);
+        }
+    });
+}
+
+/// Calls belong to the app and not to a screen. Goes into its first component.
+pub fn keep_calls() {
+    let current = Current {
+        room: signal(None),
+        stage: signal(Stage::Connecting),
+        muted: signal(false),
+        speaker: signal(false),
+    };
+    let (sender, mut orders) = unbounded_channel();
+    CURRENT.set(Some((current, sender)));
+    keep_screen_on(move || current.room.with(Option::is_some));
+    spawn(async move {
+        while let Some(order) = orders.recv().await {
+            let Order::Join { room, kind, answered } = order else {
+                continue;
+            };
+            current.stage.set(Stage::Connecting);
+            current.muted.set(false);
+            current.speaker.set(false);
+            current.room.set(Some(room.clone()));
+            match hold(current, &room, (kind, answered), &mut orders).await {
+                Ok(words) => {
+                    current.stage.set(Stage::Over(words));
+                    sleep(GOODBYE).await;
+                }
+                Err(error) => current.stage.set(Stage::Failed(explain(&error))),
+            }
+            current.room.set(None);
+        }
+    });
+}
+
+/// Joins and stays until the end of the call. Says how it ended.
+async fn hold(
+    current: Current,
+    room: &Room,
+    (kind, answered): (Kind, bool),
+    orders: &mut UnboundedReceiver<Order>,
+) -> Result<String, Error> {
+    if answered {
+        see_the_caller(room).await?;
+    }
+    let live = Live::join(room, kind).await?;
+    let mut status = live.status();
+    let end = loop {
+        let now = status.borrow_and_update().clone();
+        match now {
+            CallStatus::Connecting => current.stage.set(Stage::Connecting),
+            CallStatus::Calling { .. } => current.stage.set(Stage::Calling),
+            CallStatus::Connected { degraded: true, .. } => current.stage.set(Stage::Reconnecting),
+            CallStatus::Connected { since_ms, .. } => current.stage.set(Stage::Talking(since_ms)),
+            CallStatus::Ended { reason } => break words(&reason),
+        }
+        tokio::select! {
+            changed = status.changed() => if changed.is_err() {
+                break words(&CallEnd::Left);
+            },
+            order = orders.recv() => match order {
+                Some(Order::Mute(muted)) => {
+                    live.mute(muted).await?;
+                    current.muted.set(muted);
+                }
+                Some(Order::Speaker(on)) => {
+                    live.speaker(on);
+                    current.speaker.set(on);
+                }
+                Some(Order::Leave) | None => break words(&CallEnd::Left),
+                // One call at a time.
+                Some(Order::Join { .. }) => {}
+            },
+        }
+    };
+    current.stage.set(Stage::Over(end.clone()));
+    live.leave().await?;
+    Ok(end)
+}
+
+fn words(end: &CallEnd) -> String {
+    match end {
+        CallEnd::Declined => "Declined",
+        CallEnd::Unanswered => "No answer",
+        CallEnd::RingNotSent => "The call did not go out",
+        CallEnd::Empty => "Nobody is there any more",
+        CallEnd::ConnectionClosed { .. } => "The connection was lost",
+        CallEnd::Left | CallEnd::OthersLeft | CallEnd::SlotClosed => "The call has ended",
+    }
+    .into()
 }
 
 /// The buttons that start a call, and a line to join the one that runs.
@@ -105,7 +198,7 @@ pub fn Calls(room: Room) -> impl IntoView {
                     gap: space::M,
                     align: Align::Center,
                     background: LIME,
-                    on_click: move || open(shown.get(), Kind::Video),
+                    on_click: move || open(shown.get(), Kind::Voice),
                     Icon { path: VIDEO, size: 22, color: INK }
                     Text { grow: 1, font_size: size::BODY, color: INK, "A call is going on" }
                     Text { font_size: size::BODY, weight: Weight::Semibold, color: INK, "Join" }
@@ -126,13 +219,12 @@ fn Start(room: Room, kind: Kind) -> impl IntoView {
     ux! {}
 }
 
-thread_local! {
-    static OPEN: RefCell<Option<OwnedRoomId>> = const { RefCell::new(None) };
-}
-
 /// Whether the user is in the call of this room.
 pub fn is_open(room: &Room) -> bool {
-    OPEN.with_borrow(|open| open.as_deref() == Some(room.room_id()))
+    current().is_some_and(|current| {
+        let id = |open: &Room| open.room_id() == room.room_id();
+        uxide::untrack(|| current.room.with(|open| open.as_ref().is_some_and(id)))
+    })
 }
 
 pub fn open(room: Room, kind: Kind) {
@@ -145,14 +237,15 @@ pub fn answer(room: Room, kind: Kind) {
 }
 
 fn show(room: Room, kind: Kind, answered: bool) {
-    if is_open(&room) {
-        return;
+    if !is_open(&room) {
+        order(Order::Join {
+            room: room.clone(),
+            kind,
+            answered,
+        });
     }
     hide_keyboard();
-    push(
-        "Call",
-        move || ux! { Call { room: room.clone(), kind: kind, answered: answered } },
-    );
+    push("Call", move || ux! { Call { room: room } });
 }
 
 /// The app was behind while the phone rang, and has not heard of the call yet. Joining without knowing the
@@ -167,123 +260,113 @@ async fn see_the_caller(room: &Room) -> Result<(), Error> {
     Err("Nobody is there any more.".into())
 }
 
-/// Leaving the screen leaves the call.
 #[component]
-fn Call(room: Room, kind: Kind, answered: bool) -> impl IntoView {
-    keep_screen_on(true);
-    OPEN.set(Some(room.room_id().to_owned()));
-    uxide::on_cleanup(|| OPEN.set(None));
-    let ready = signal(Load::<Fixed<(WidgetSettings, String)>>::Loading);
-    let shown = stored(room.clone());
+fn Call(room: Room) -> impl IntoView {
+    let current = current().expect("the app keeps calls");
+    let client = room.client();
+    let name = signal(rooms::name(&room));
+    let picture = signal(room.avatar_url());
+    let now = signal(timestamp());
     spawn(async move {
-        ready.set(match prepare(&room, kind, answered).await {
-            Ok(call) => Load::Ready(Fixed(call)),
-            Err(error) => Load::Failed(explain(&error)),
-        });
+        loop {
+            sleep(500).await;
+            now.set(timestamp());
+        }
+    });
+    let line = memo(move || match current.stage.get() {
+        Stage::Connecting => "Connecting…".to_owned(),
+        Stage::Calling => "Calling…".to_owned(),
+        Stage::Reconnecting => "Connecting again…".to_owned(),
+        Stage::Talking(since) => {
+            let seconds = (now.get() as u64).saturating_sub(since) / 1000;
+            format!("{}:{:02}", seconds / 60, seconds % 60)
+        }
+        Stage::Over(words) | Stage::Failed(words) => words,
+    });
+    // The call is over: back to where the user was.
+    let was_there = std::cell::Cell::new(false);
+    effect(move || {
+        let is_there = current.room.with(Option::is_some);
+        let failed = || current.stage.with(|stage| matches!(stage, Stage::Failed(_)));
+        if was_there.replace(is_there) && !is_there && !uxide::untrack(failed) {
+            pop();
+        }
     });
     ux! {
         View {
             grow: 1,
+            padding: space::L,
             background: Color::Background,
-            match ready.get() {
-                Load::Loading => { Waiting {} }
-                Load::Failed(error) => {
-                    Notice { icon: icons::ALERT, title: "The call did not start", text: error }
+            align: Align::Center,
+            View {
+                grow: 1,
+                gap: space::M,
+                align: Align::Center,
+                justify: Justify::Center,
+                Avatar { client: client, name: name, picture: picture, size: 128 }
+                Text { font_size: size::TITLE, weight: Weight::Semibold, text: move || name.get() }
+                Text { font_size: size::BODY, color: Color::SecondaryText, text: move || line.get() }
+            }
+            Row {
+                gap: space::L,
+                padding_bottom: space::L,
+                Round {
+                    icon: SPEAKER,
+                    on_icon: SPEAKER,
+                    name: "Speaker",
+                    on_name: "Speaker off",
+                    on: current.speaker,
+                    on_click: move || order(Order::Speaker(!current.speaker.get_untracked())),
                 }
-                Load::Ready(Fixed((settings, address))) => {
-                    ElementCall { room: shown.get(), settings: settings, address: address }
+                Round {
+                    icon: MICROPHONE,
+                    on_icon: MUTED,
+                    name: "Mute",
+                    on_name: "Unmute",
+                    on: current.muted,
+                    on_click: move || order(Order::Mute(!current.muted.get_untracked())),
+                }
+                View {
+                    width: BUTTON,
+                    height: BUTTON,
+                    corner_radius: BUTTON / 2.0,
+                    background: Color::Danger,
+                    align: Align::Center,
+                    justify: Justify::Center,
+                    label: "Hang up",
+                    on_click: || order(Order::Leave),
+                    View { rotate: 135.0, Icon { path: icons::PHONE, size: 28, color: Color::Background } }
                 }
             }
         }
     }
 }
 
+/// A button that stays pressed.
 #[component]
-fn ElementCall(room: Room, settings: WidgetSettings, address: String) -> impl IntoView {
-    let page = web_page();
-    let (driver, handle) = WidgetDriver::new(settings);
-    let handle = Arc::new(handle);
-    spawn(async move {
-        let _ = driver.run(room, NoMessages).await;
-    });
-    spawn({
-        let handle = handle.clone();
-        async move {
-            while let Some(message) = handle.recv().await {
-                page.post(&message);
+fn Round(
+    icon: &'static str,
+    on_icon: &'static str,
+    name: &'static str,
+    on_name: &'static str,
+    on: Signal<bool>,
+    on_click: Handler,
+) -> impl IntoView {
+    ux! {
+        View {
+            width: BUTTON,
+            height: BUTTON,
+            corner_radius: BUTTON / 2.0,
+            background: move || if on.get() { LIME } else { SOFT },
+            align: Align::Center,
+            justify: Justify::Center,
+            label: move || if on.get() { on_name } else { name },
+            on_click: move || on_click.run(),
+            if on.get() {
+                Icon { path: on_icon, size: 28, color: INK }
+            } else {
+                Icon { path: icon, size: 28 }
             }
         }
-    });
-    // The bridge must be there before the page says its first word, and Uxide cannot say when a
-    // page begins, only when it is complete.
-    let complete = signal(false);
-    spawn(async move {
-        while !complete.get_untracked() {
-            page.run(BRIDGE);
-            sleep(50).await;
-        }
-    });
-    let hear = move |message: String| {
-        let said = serde_json::from_str::<Said>(&message);
-        if said.is_ok_and(|said| said.action == "io.element.close") {
-            pop();
-        } else {
-            handle.send(message);
-        }
-    };
-    ux! {
-        WebView {
-            grow: 1,
-            page: page,
-            media: true,
-            source: address,
-            on_load: move || {
-                page.run(BRIDGE);
-                complete.set(true);
-            },
-            on_message: hear,
-        }
     }
-}
-
-/// The address of Element Call for this room, and what the driver has to know about it.
-async fn prepare(
-    room: &Room,
-    kind: Kind,
-    answered: bool,
-) -> Result<(WidgetSettings, String), Error> {
-    if answered {
-        see_the_caller(room).await?;
-    }
-    let running = room.has_active_room_call();
-    let direct = room.is_direct().await?;
-    let intent = match (running, direct, kind) {
-        (true, true, Kind::Voice) => Intent::JoinExistingDmVoice,
-        (true, true, Kind::Video) => Intent::JoinExistingDm,
-        (true, false, _) => Intent::JoinExisting,
-        (false, true, Kind::Voice) => Intent::StartCallDmVoice,
-        (false, true, Kind::Video) => Intent::StartCallDm,
-        (false, false, _) => Intent::StartCall,
-    };
-    let encryption = if room.latest_encryption_state().await?.is_encrypted() {
-        EncryptionSystem::PerParticipantKeys
-    } else {
-        EncryptionSystem::Unencrypted
-    };
-    let settings = WidgetSettings::new_virtual_element_call_widget(
-        VirtualElementCallWidgetProperties {
-            element_call_url: ELEMENT_CALL.into(),
-            widget_id: TransactionId::new().to_string(),
-            encryption,
-            ..Default::default()
-        },
-        VirtualElementCallWidgetConfig {
-            intent: Some(intent),
-            skip_lobby: answered.then_some(true),
-            ..Default::default()
-        },
-    )?;
-    let app = ClientProperties::new(&app_info().id, None, Some("dark".into()));
-    let address = settings.generate_webview_url(room, app).await?;
-    Ok((settings, address.into()))
 }

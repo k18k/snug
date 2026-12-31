@@ -1,0 +1,75 @@
+# Copyright 2026 Element Creations Ltd.
+#
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+# Please see LICENSE in the repository root for full details.
+
+[workspace]
+members = [
+    "crates/matrix-rtc-core",
+    "crates/matrix-rtc-call",
+    "crates/matrix-rtc-matrix-sdk",
+    "crates/matrix-rtc-call-sdk",
+    "crates/matrix-rtc-livekit",
+    "crates/matrix-rtc-transport",
+]
+resolver = "2"
+
+# Every member sets `publish = false`: distribution is the mobile artifacts
+# (AAR, xcframework) built by .github/workflows/release.yml, not crates.io. The
+# livekit and matrix-sdk crates could not be published anyway — they pin matrix-sdk
+# by git rev, which the registry rejects.
+[workspace.package]
+version = "0.6.1"
+edition = "2024"
+license = "AGPL-3.0-only OR LicenseRef-Element-Commercial"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt", "sync"] }
+log = "0.4"
+async-trait = "0.1"
+
+# The LiveKit client and the HTTP client of the token exchange, declared once:
+# `matrix-rtc-livekit` names their types in its API (a session's `RoomEvent`s,
+# the token exchange's `reqwest::Client`) and `matrix-rtc-call-sdk` uses the
+# same ones, so two version specs would build two copies whose types do not
+# match.
+# Both root stores, as for livekit below: the native ones honour `SSL_CERT_FILE`,
+# which is how a dev stack's CA (the QA lab's) reaches the token exchange, and
+# the webpki ones keep Android working where the native store is empty.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }
+
+# `livekit`: keep default features (notably `tokio`, which enables the signal client) and
+# select the rustls TLS backend for the SFU WebSocket/HTTP connections.
+#
+# BOTH root stores, deliberately. `rustls-tls-native-roots` alone breaks the
+# signal WebSocket on every Android device: `rustls-native-certs` probes the
+# filesystem (/etc/ssl/certs, SSL_CERT_FILE, ...) and Android keeps its trust
+# store in the Java KeyStore instead, so it returns zero certificates and
+# tokio-tungstenite fails the connection with "no native root CA certificates
+# found (errors: [])". Nothing failed to parse — there was nothing to read.
+#
+# tokio-tungstenite is written for the two to coexist (src/tls.rs): an empty
+# native store is fatal *only* when `rustls-tls-webpki-roots` is off, and the
+# webpki roots are then unioned into the same store. So Android falls back to
+# the bundled roots while desktop keeps the system store, including any
+# enterprise CA an admin added there.
+#
+# Not a swap, for two reasons. Desktop would lose user/enterprise-added CAs.
+# And livekit-net gates its WSS-over-HTTP-proxy path on
+# `rustls-tls-native-roots` (native/proxy.rs) — without it, any
+# wss:// through a proxy becomes a hard "requires rustls-tls-native-roots".
+#
+# These roots only back LiveKit's built-in client, which this workspace replaces:
+# see `matrix_rtc_livekit::net`.
+livekit = { version = "0.15.0", features = [
+    "rustls-tls-native-roots",
+    "rustls-tls-webpki-roots",
+] }
+
+# Snug: the released crates instead of a revision of the repository, so that there is one Matrix SDK in the app.
+matrix-sdk = "0.21"
+matrix-sdk-base = "0.21"
+matrix-sdk-ui = "0.21"

@@ -60,7 +60,10 @@ beside the normal app on the phone. The Android emulator also needs:
 
 ## Licence
 
-MIT or Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`.
+AGPL-3.0-only, see `LICENSE`.
+
+`calls/matrix-rust-rtc/` is the call engine of [Element](https://github.com/element-hq/matrix-rust-rtc), under the same
+licence, with the changes in its `CHANGES-SNUG.md`.
 
 Snug is an independent project. It is compatible with the Matrix protocol and is not affiliated
 with or endorsed by The Matrix.org Foundation. Matrix is a trademark of The Matrix.org Foundation.

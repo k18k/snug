@@ -10,6 +10,7 @@ mod composer;
 mod describe;
 mod details;
 mod error;
+mod live;
 mod look_back;
 mod me;
 mod media;
@@ -73,6 +74,7 @@ pub fn App() -> impl IntoView {
     accounts.keep_reachable();
     accounts.rest_behind();
     wake::keep_token();
+    call::keep_calls();
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
     routes(
