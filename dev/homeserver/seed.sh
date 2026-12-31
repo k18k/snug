@@ -40,7 +40,7 @@ room() {
     alias="$2"
     answer=$(curl -s -X POST "$SERVER/_matrix/client/v3/createRoom" \
         -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
-        -d "{\"name\":\"$name\",\"room_alias_name\":\"$alias\",\"preset\":\"public_chat\"}")
+        -d "{\"name\":\"$name\",\"room_alias_name\":\"$alias\",\"preset\":\"public_chat\",\"visibility\":\"public\"}")
     case "$answer" in
         *'"room_id"'*) echo "created  #$alias:localhost" ;;
         *M_ROOM_IN_USE*) echo "exists   #$alias:localhost" ;;

@@ -18,7 +18,7 @@ use crate::{
 
 const PICTURE: f64 = 32.0;
 /// What the menu of a message offers as a quick reaction.
-const REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "🎉"];
+const REACTIONS: [&str; 3] = ["👍", "❤️", "😂"];
 
 /// A line in the middle that nobody has written.
 #[component]
@@ -214,13 +214,6 @@ fn actions(
         }
         let id = event.identifier();
         let mut items = Vec::new();
-        for key in REACTIONS {
-            let (chat, id) = (chat.clone(), id.clone());
-            items.push(MenuItem::new(key, move || {
-                let (chat, id) = (chat.clone(), id.clone());
-                act(async move { chat.timeline.toggle_reaction(&id, key).await.map(drop) });
-            }));
-        }
         if let Some(event_id) = event.event_id().filter(|_| event.can_be_replied_to()) {
             let reply = Draft::Reply {
                 event_id: event_id.to_owned(),
@@ -229,6 +222,13 @@ fn actions(
             };
             let draft = chat.draft;
             items.push(MenuItem::new("Reply", move || draft.set(reply.clone())));
+        }
+        for key in REACTIONS {
+            let (chat, id) = (chat.clone(), id.clone());
+            items.push(MenuItem::new(key, move || {
+                let (chat, id) = (chat.clone(), id.clone());
+                act(async move { chat.timeline.toggle_reaction(&id, key).await.map(drop) });
+            }));
         }
         if let Some(message) = content.as_message() {
             let text = message.body().to_owned();

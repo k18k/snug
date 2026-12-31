@@ -26,6 +26,9 @@ What Snug had to work around in Uxide 0.9, for fixing it upstream.
 - **A `multiline` field is three lines high at least on iOS**, also when it is `bare`; Android gives
   one line there. A chat wants one that grows up to a limit and then scrolls. Snug estimates the
   lines and sets the `height` (`field_height` in src/composer.rs).
+- **`dismiss(); push(…)` loses the screen on Android.** `Dialog.dismiss` tells its listener later, so
+  `activeStack` is still the stack of the sheet, and the pushed screen goes away with it. On iOS it
+  works. Snug starts new chats on a pushed screen for that reason, not in a sheet.
 - **Android needs `CC_…` and `AR_…`** for crates with C code; Uxide sets only the linker. See
   dev/android-env.sh.
 - **`data_dir()` works on the main thread only.**

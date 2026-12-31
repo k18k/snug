@@ -142,6 +142,7 @@ pub fn Field(label: String, value: Signal<String>, kind: FieldKind) -> impl Into
         FieldKind::Password => (Keyboard::Text, Some(ContentType::Password), true),
         FieldKind::NewPassword => (Keyboard::Text, Some(ContentType::NewPassword), true),
         FieldKind::Code => (Keyboard::Text, None, false),
+        FieldKind::Text => (Keyboard::Text, None, false),
     };
     let field = TextInput::new()
         .value(value)
@@ -149,7 +150,7 @@ pub fn Field(label: String, value: Signal<String>, kind: FieldKind) -> impl Into
         .label(label)
         .keyboard(keyboard)
         .secure(secure)
-        .plain(true)
+        .plain(!matches!(kind, FieldKind::Text))
         .bare(true)
         .font_size(size::BODY)
         .grow(1);
@@ -194,6 +195,8 @@ pub enum FieldKind {
     Password,
     NewPassword,
     Code,
+    /// Ordinary words, with the capitals and corrections of the phone.
+    Text,
 }
 
 /// The whole screen while there is nothing to show yet.

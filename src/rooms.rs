@@ -24,6 +24,7 @@ use crate::{
     describe,
     error::{Error, explain},
     media::Avatar,
+    new_chat::NewChat,
     profile::Profiles,
     room,
     rows::Rows,
@@ -135,13 +136,17 @@ pub fn name(room: &Room) -> String {
 
 #[component]
 pub fn Rooms(account: Account) -> impl IntoView {
+    let account = stored(account);
     ux! {
         Stack {
             title: "Snug",
             action: (icons::USER, "Accounts", || sheet(|| ux! {
                 Stack { title: "Accounts", Profiles {} }
             })),
-            RoomList { account: account }
+            action: (icons::EDIT, "New chat", move || {
+                push("New chat", move || ux! { NewChat { account: account.get() } })
+            }),
+            RoomList { account: account.get() }
         }
     }
 }

@@ -3,10 +3,13 @@
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use matrix_sdk::{Room, RoomState, ruma::api::client::receipt::create_receipt::v3::ReceiptType};
+use matrix_sdk::{
+    Room, RoomState,
+    ruma::{api::client::receipt::create_receipt::v3::ReceiptType, events::TimelineEventType},
+};
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineItem, TimelineItemKind, TimelineReadReceiptTracking,
-    VirtualTimelineItem,
+    VirtualTimelineItem, default_event_filter,
 };
 use uxide::prelude::*;
 
@@ -14,6 +17,7 @@ use crate::{
     account::Account,
     composer::{Composer, Draft},
     describe,
+    details::Details,
     error::{Error, explain},
     media::Avatar,
     message::{Aside, Message},
@@ -145,6 +149,14 @@ fn Invitation(room: Room) -> impl IntoView {
 
 #[component]
 fn Conversation(account: Account, room: Room) -> impl IntoView {
+    let about = stored((account.clone(), room.clone()));
+    header_action(icons::INFO, "About this room", move || {
+        hide_keyboard();
+        push("About this room", move || {
+            let (account, room) = about.get();
+            ux! { Details { account: account, room: room } }
+        })
+    });
     let chat = signal(Load::<Chat>::Loading);
     let items = Rows::<Item>::new();
     let draft = signal(Draft::default());
@@ -168,6 +180,19 @@ fn Conversation(account: Account, room: Room) -> impl IntoView {
     }
 }
 
+/// Whether people want to read about it. A new room begins with several of the others.
+fn is_news(event: TimelineEventType) -> bool {
+    use TimelineEventType as Type;
+    !matches!(
+        event,
+        Type::RoomPowerLevels
+            | Type::RoomJoinRules
+            | Type::RoomHistoryVisibility
+            | Type::RoomGuestAccess
+            | Type::RoomCanonicalAlias
+    )
+}
+
 /// Builds the timeline and keeps the items as it says.
 async fn follow(
     account: Account,
@@ -185,6 +210,9 @@ async fn follow(
     let timeline = room
         .timeline_builder()
         .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+        .event_filter(|event, rules| {
+            default_event_filter(event, rules) && is_news(event.event_type())
+        })
         .build()
         .await?;
     let timeline = Arc::new(timeline);

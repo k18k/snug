@@ -415,3 +415,96 @@ fn replies_reacts_edits_and_deletes() {
         phone.see("Message deleted");
     });
 }
+
+#[test]
+fn makes_a_room_invites_and_leaves() {
+    on_a_phone(|| {
+        let friend = Friend::new();
+        let me = Friend::new();
+        let phone = Phone::sign_in(&me.name, PASSWORD);
+        phone.see("No rooms yet");
+        assert!(phone.0.click("New chat"));
+        assert!(phone.0.click("Create a room"));
+        phone.see("Messages are encrypted");
+        assert!(phone.0.type_text("Name", "Garden"));
+        assert!(
+            phone
+                .0
+                .type_text("What is it about? (optional)", "Tomatoes")
+        );
+        assert!(phone.0.tap("Create the room"));
+        phone.wait("the field", |app| app.type_text("Message", ""));
+        assert_eq!(phone.0.title().as_deref(), Some("Garden"));
+
+        assert!(phone.0.click("About this room"));
+        phone.see("People (1)");
+        phone.see("Tomatoes");
+        assert!(phone.0.click("Invite"));
+        assert!(phone.0.type_text(
+            "Name or @name:server",
+            friend.client.user_id().unwrap().as_str()
+        ));
+        phone.wait("the friend", |app| {
+            app.click(&friend.name) || app.click("Use this address")
+        });
+        phone.see("People (2)");
+        phone.see("Invited");
+
+        assert!(phone.0.click("Leave the room"));
+        assert!(phone.0.answer_dialog(true));
+        phone.see("No rooms yet");
+    });
+}
+
+#[test]
+fn joins_a_public_room_and_starts_a_chat() {
+    on_a_phone(|| {
+        let (me, friend) = (Friend::new(), Friend::new());
+        let phone = Phone::sign_in(&me.name, PASSWORD);
+        phone.see("No rooms yet");
+        let find = "Name, @name:server or #room:server";
+        assert!(phone.0.click("New chat"));
+        assert!(phone.0.type_text(find, "#rust:localhost"));
+        phone.wait("the room", |app| {
+            app.click("Rust") || app.click("Use this address")
+        });
+        phone.wait("the field", |app| app.type_text("Message", ""));
+        assert!(phone.0.back());
+
+        assert!(phone.0.click("New chat"));
+        assert!(
+            phone
+                .0
+                .type_text(find, friend.client.user_id().unwrap().as_str())
+        );
+        phone.wait("the friend", |app| {
+            app.click(&friend.name) || app.click("Use this address")
+        });
+        phone.wait("the field", |app| app.type_text("Message", "Hello"));
+        assert!(phone.0.click("Send"));
+        phone.see("Hello");
+        phone.wait("the invitation", |_| {
+            !friend.client.invited_rooms().is_empty()
+        });
+    });
+}
+
+#[test]
+fn sends_a_picture() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        let picture = std::path::absolute("assets/icon.png").unwrap();
+        assert!(phone.0.choose("Photo"));
+        let picked = serde_json::json!({
+            "url": format!("file://{}", picture.display()), "name": "icon.png", "mime": "image/png",
+            "size": picture.metadata().unwrap().len(),
+        });
+        assert!(phone.0.reply_native("Files.pickPhoto", picked));
+        phone.wait("the picture", |app| {
+            app.images()
+                .iter()
+                .any(|image| image.starts_with("file://"))
+        });
+        friend.hears(&room, &phone, "\"w\":1024");
+    });
+}
