@@ -39,6 +39,15 @@ pub struct Store {
     key: [u8; 32],
 }
 
+/// Whom to trust about servers: the same list as in Firefox.
+#[cfg(target_os = "android")]
+fn authorities() -> Result<Vec<matrix_sdk::reqwest::Certificate>, Error> {
+    Ok(webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|authority| matrix_sdk::reqwest::Certificate::from_der(authority))
+        .collect::<Result<_, _>>()?)
+}
+
 impl Store {
     pub fn new() -> Result<Self, Error> {
         let mut key = [0; 32];
@@ -63,7 +72,12 @@ impl Store {
             Self::root()?.join(&self.folder).join("words"),
             self.key.iter().map(|byte| format!("{byte:02x}")).collect(),
         );
-        Ok(Client::builder()
+        let client = Client::builder();
+        #[cfg(target_os = "android")]
+        let client = client
+            .disable_built_in_root_certificates()
+            .add_root_certificates(authorities()?);
+        Ok(client
             .search_index_store(words)
             .sqlite_store_with_config_and_cache_path(config, None::<PathBuf>)
             .handle_refresh_tokens()

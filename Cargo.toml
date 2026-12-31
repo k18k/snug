@@ -15,6 +15,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "sync"] }
 
+# The authorities that vouch for servers. On Android, reqwest can only ask the system with Java code of
+# its own, and without that it panics at the first https address.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
 # Uxide makes the builds for phones small. This does it for the tests on this computer.
 [profile.dev.package."*"]
 debug = false

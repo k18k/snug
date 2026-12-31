@@ -55,10 +55,10 @@ on it that opens the room. On the simulator: the question, and the notification 
 Notification Center; the tap was not tried there.
 iOS stops an app soon after it is left, so news in the background need push. That part is written
 (the token goes to every server as a pusher that never gets the words of a message; through Apple on
-iOS and Firebase on Android), but **no message was ever sent**. On the emulator Firebase
-gave a token, and the test server took it for the account. The gateway is in [push/](push/README.md): it
-started here with throwaway keys. It needs, from the owner: a server with a public name, with the two
-keys in it, then `push_gateway` in uxide.toml, and `google-services.json` beside it.
+iOS and Firebase on Android), and the gateway of [push/](push/README.md) runs for the app of the stores.
+On the emulator a message arrived while the app was closed. Apple took the key of the gateway, but **no
+message was sent to an iPhone yet**. The words are always "New message", and a tap opens the app, not
+the room.
 
 **8. Calls.** Element Call runs in a web view, and the widget driver of the SDK gives it what it needs of
 the room, but not its messages. A call between the simulator (ala) and the emulator (ola) in an encrypted

@@ -17,8 +17,9 @@ assets = "assets"
 
 [values]
 # A push gateway such as Sygnal, with the keys of Apple and Google for this app:
-# "https://push.example.com/_matrix/push/v1/notify". Without one there is no push.
-push_gateway = ""
+# "https://push.example.com/_matrix/push/v1/notify". Without one there is no push. This one has the keys
+# of Snug itself: an app with another id needs its own, see push/README.md.
+push_gateway = "https://snug-push.mwdentry.stream/_matrix/push/v1/notify"
 # The page that calls run in, of Element or on a server of your own:
 # https://github.com/element-hq/element-call/blob/livekit/docs/self-hosting.md
 element_call = "https://call.element.io/room"
@@ -27,7 +28,7 @@ element_call = "https://call.element.io/room"
 [variant.dev]
 id = "io.github.k18k.snug.dev"
 name = "Snug (dev)"
-values = { element_call = "http://localhost:8010/room" }
+values = { element_call = "http://localhost:8010/room", push_gateway = "" }
 
 [ios]
 
