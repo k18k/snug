@@ -7,6 +7,7 @@ edition = "2024"
 uxide = "0.9.0"
 # For the data your app reads from a server: #[derive(Deserialize)].
 serde = { version = "1", features = ["derive"] }
+matrix-sdk = { version = "0.21.0", features = ["bundled-sqlite"] }
 
 # A workspace of its own, even when created inside another project.
 [workspace]

@@ -1,3 +1,5 @@
+pub mod matrix;
+
 use uxide::prelude::*;
 
 #[component]
