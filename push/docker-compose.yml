@@ -1,0 +1,26 @@
+# The push gateway of Snug, for a server with a public name. See README.md.
+name: snug-push
+
+services:
+  sygnal:
+    image: matrixdotorg/sygnal:v0.17.0
+    restart: unless-stopped
+    environment:
+      SYGNAL_CONF: /sygnal.yaml
+    volumes:
+      - ./sygnal.yaml:/sygnal.yaml:ro
+      - ./secrets:/secrets:ro
+
+  # Gets a certificate for the name by itself.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${PUSH_HOST:?the public name of this server} --to sygnal:5000
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - certificates:/data
+
+volumes:
+  certificates:

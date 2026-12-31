@@ -1,0 +1,36 @@
+# Sygnal, the push gateway: https://github.com/element-hq/sygnal
+# The names are those that Snug sends (send_to in src/notifications.rs). The keys are in `secrets/`,
+# which is not in the repository.
+http:
+  bind_addresses: ['0.0.0.0']
+  port: 5000
+
+log:
+  setup:
+    version: 1
+    handlers:
+      stderr: { class: logging.StreamHandler, stream: ext://sys.stderr }
+    root: { handlers: [stderr], level: INFO }
+
+apps:
+  # From the App Store and TestFlight.
+  io.github.k18k.snug.ios: &apple
+    type: apns
+    keyfile: /secrets/apns.p8
+    key_id: 9MQ9AQQHWS
+    team_id: 3D73RLN8PM
+    topic: io.github.k18k.snug
+    platform: production
+    push_type: alert
+    convert_device_token_to_hex: false
+    send_badge_counts: false
+  # From Xcode: Apple has another server for these.
+  io.github.k18k.snug.ios.sandbox:
+    <<: *apple
+    platform: sandbox
+  io.github.k18k.snug.android:
+    type: gcm
+    api_version: v1
+    project_id: snug-cfd75
+    service_account_file: /secrets/firebase.json
+    send_badge_counts: false

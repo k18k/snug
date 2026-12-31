@@ -48,6 +48,7 @@ a simulator and an emulator. Both need the servers.
 | `src/` | The app; `src/lib.rs` is its start |
 | `uxide.toml` | The app's name, id, version and icon |
 | `brand/` | Name, icon, colours and store texts |
+| `push/` | The push gateway, for whoever publishes Snug |
 | `dev/homeserver/` | The test servers ([tuwunel](https://github.com/matrix-construct/tuwunel)) and their accounts |
 
 ## Calls in development

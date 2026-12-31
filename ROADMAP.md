@@ -54,10 +54,10 @@ emulator: the question of the system, a notification while the app is in the bac
 on it that opens the room. On the simulator: the question, and the notification in the
 Notification Center; the tap was not tried there.
 iOS stops an app soon after it is left, so news in the background need push. That part is written
-(the token goes to every server as a pusher that never gets the words of a message), but **it was
-never run**. It needs, from the owner: a push gateway such as Sygnal on a public address
-(`push_gateway` in uxide.toml), an APNs key of a paid Apple team, and a Firebase project
-(`google-services.json` for the app, a service account for the gateway).
+(the token goes to every server as a pusher that never gets the words of a message; through Apple on
+iOS and Firebase on Android), but **no message was ever sent**. The gateway is in [push/](push/README.md):
+it started here with throwaway keys. It needs, from the owner: a server with a public name, with the two
+keys in it, then `push_gateway` in uxide.toml, and `google-services.json` beside it.
 
 **8. Calls.** Element Call runs in a web view, and the widget driver of the SDK gives it what it needs of
 the room, but not its messages. A call between the simulator (ala) and the emulator (ola) in an encrypted

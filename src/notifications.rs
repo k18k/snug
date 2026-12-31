@@ -150,6 +150,18 @@ pub fn seen(room: &Room) {
     Notifications::cancel(room.room_id().to_string()).run();
 }
 
+/// What the gateway puts into every message, in the shape that the service wants.
+fn words(service: PushService) -> serde_json::Value {
+    let (title, body) = ("Snug", "New message");
+    match service {
+        // Firebase refuses a message in which anything here is not a text.
+        PushService::Firebase => serde_json::json!({ "title": title, "body": body }),
+        _ => serde_json::json!({
+            "aps": { "alert": { "title": title, "body": body }, "sound": "default" },
+        }),
+    }
+}
+
 /// Tells the server of an account where to send news while the app is closed. The gateway gets the
 /// ID of a message only, never what it says, so the notification cannot say it either.
 pub async fn send_to(account: &Account, token: PushToken) -> Result<(), Error> {
@@ -161,11 +173,8 @@ pub async fn send_to(account: &Account, token: PushToken) -> Result<(), Error> {
     };
     let mut data = HttpPusherData::new(GATEWAY.to_owned());
     data.format = Some(PushFormat::EventIdOnly);
-    let words = serde_json::json!({
-        "aps": { "alert": { "title": "Snug", "body": "New message" }, "sound": "default" },
-        "title": "Snug", "body": "New message",
-    });
-    data.data.insert("default_payload".into(), words);
+    data.data
+        .insert("default_payload".into(), words(token.service));
     let pusher = PusherInit {
         ids: PusherIds::new(token.token, format!("{}.{platform}", app.id)),
         kind: PusherKind::Http(data),
@@ -176,4 +185,18 @@ pub async fn send_to(account: &Account, token: PushToken) -> Result<(), Error> {
     };
     // Several accounts share the token of one phone.
     Ok(account.client.pusher().set(pusher.into(), true).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_service_gets_words_that_it_takes() {
+        let firebase = words(PushService::Firebase);
+        let all = firebase.as_object().unwrap();
+        assert!(!all.is_empty() && all.values().all(serde_json::Value::is_string));
+        let apple = words(PushService::Apple);
+        assert_eq!(apple["aps"]["alert"]["body"], "New message");
+    }
 }

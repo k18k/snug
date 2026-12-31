@@ -1,6 +1,7 @@
 /target/
 
 # This repository is public. Keys belong on the push server or in the secrets of GitHub, never here.
+secrets/
 *.p8
 *.p12
 *.jks
