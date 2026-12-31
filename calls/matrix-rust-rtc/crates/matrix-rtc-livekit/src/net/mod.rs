@@ -12,6 +12,7 @@
 //! ([`http`]). Media is not covered: libwebrtc verifies TURN/TLS itself.
 
 #[cfg(target_os = "android")]
+#[allow(dead_code)]
 mod android;
 mod dial;
 pub(crate) mod http;

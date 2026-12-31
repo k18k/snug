@@ -27,6 +27,11 @@ tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "sync"] }
 # its own, and without that it panics at the first https address.
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "1"
+# Hands Java to WebRTC, in the version that libwebrtc has.
+jni = "0.21"
+
+[build-dependencies]
+webrtc-sys-build = "0.3"
 
 # Uxide makes the builds for phones small. This does it for the tests on this computer.
 [profile.dev.package."*"]
@@ -39,4 +44,4 @@ exclude = ["calls/matrix-rust-rtc"]
 
 # Until Uxide 0.11 is there: https://github.com/k18k/uxide/pull/212
 [patch.crates-io]
-uxide = { git = "https://github.com/k18k/uxide", branch = "wake-and-ring" }
+uxide = { git = "https://github.com/k18k/uxide", branch = "native-calls" }

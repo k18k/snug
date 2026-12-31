@@ -53,10 +53,9 @@ a simulator and an emulator. Both need the servers.
 
 ## Calls in development
 
-`uxide run ios --variant dev` takes Element Call from dev/homeserver instead of the internet, and stands
-beside the normal app on the phone. The Android emulator also needs:
+`uxide run ios --variant dev` stands beside the normal app on the phone. The Android emulator also needs:
 
-    adb reverse tcp:8010 tcp:8010 && adb reverse tcp:7880 tcp:7880 && adb reverse tcp:7881 tcp:7881
+    adb reverse tcp:7880 tcp:7880 && adb reverse tcp:7881 tcp:7881
 
 ## Licence
 

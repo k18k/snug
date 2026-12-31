@@ -18,7 +18,7 @@ use crate::{call::Kind, error::Error, rooms};
 pub struct Live {
     call: LiveKitCall,
     /// The microphone and the loudspeaker are open as long as these are there.
-    _device: PlatformAudio,
+    _device: Option<PlatformAudio>,
     sound: CallSound,
 }
 
@@ -47,7 +47,10 @@ impl Live {
         };
         let transport = transport(room).await?;
         let sound = CallSound::start(&rooms::name(room)).await?;
-        let device = PlatformAudio::new()?;
+        #[cfg(target_os = "android")]
+        prepare_android();
+        // Tests are silent, and hear nothing of the room that they run in.
+        let device = (!cfg!(test)).then(PlatformAudio::new).transpose()?;
         let options = LiveKitCallOptions {
             kind,
             // What Element X and Element Web speak today.
@@ -96,6 +99,18 @@ impl Live {
     pub async fn leave(self) -> Result<(), Error> {
         Ok(self.call.leave().await?)
     }
+}
+
+/// WebRTC opens the microphone and the codecs with Java. Only the first time does something.
+#[cfg(target_os = "android")]
+fn prepare_android() {
+    let (vm, context) = uxide::android::java();
+    // SAFETY: Uxide gives out the machine of this process, and a reference that is never freed.
+    let (vm, context) = unsafe {
+        let vm = jni::JavaVM::from_raw(vm.cast()).expect("the app runs in it");
+        (vm, jni::objects::JObject::from_raw(context.cast()))
+    };
+    livekit::webrtc::android::initialize_android_context(&vm, &context);
 }
 
 /// Where calls of this server run. It may say so in the old way or in the new one, and the call works with both.

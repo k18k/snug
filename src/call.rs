@@ -16,12 +16,9 @@ use crate::{
     ui::{INK, LIME, SOFT, size, space},
 };
 
-const VIDEO: &str =
-    "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z M15 11l6-3v8l-6-3";
 const MICROPHONE: &str =
     "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z M5 11a7 7 0 0 0 14 0 M12 18v3";
-const MUTED: &str =
-    "M9 9v2a3 3 0 0 0 5 2 M15 10V6a3 3 0 0 0-6-1 M5 11a7 7 0 0 0 11 6 M19 11a7 7 0 0 1-1 4 M12 18v3 M4 4l16 16";
+const MUTED: &str = "M9 9v2a3 3 0 0 0 5 2 M15 10V6a3 3 0 0 0-6-1 M5 11a7 7 0 0 0 11 6 M19 11a7 7 0 0 1-1 4 M12 18v3 M4 4l16 16";
 const SPEAKER: &str = "M4 10v4h3l5 4V6l-5 4Z M15.5 9.5a4 4 0 0 1 0 5 M18 7a8 8 0 0 1 0 10";
 const BUTTON: f64 = 68.0;
 /// How long the end of a call stays on the screen, in milliseconds.
@@ -46,7 +43,11 @@ enum Stage {
 }
 
 enum Order {
-    Join { room: Room, kind: Kind, answered: bool },
+    Join {
+        room: Room,
+        kind: Kind,
+        answered: bool,
+    },
     Mute(bool),
     Speaker(bool),
     Leave,
@@ -59,6 +60,13 @@ struct Current {
     stage: Signal<Stage>,
     muted: Signal<bool>,
     speaker: Signal<bool>,
+}
+
+impl Current {
+    fn has(self, room: &Room) -> bool {
+        let is_it = |open: &Room| open.room_id() == room.room_id();
+        self.room.with(|open| open.as_ref().is_some_and(is_it))
+    }
 }
 
 thread_local! {
@@ -90,7 +98,12 @@ pub fn keep_calls() {
     keep_screen_on(move || current.room.with(Option::is_some));
     spawn(async move {
         while let Some(order) = orders.recv().await {
-            let Order::Join { room, kind, answered } = order else {
+            let Order::Join {
+                room,
+                kind,
+                answered,
+            } = order
+            else {
                 continue;
             };
             current.stage.set(Stage::Connecting);
@@ -171,8 +184,11 @@ fn words(end: &CallEnd) -> String {
 pub fn Calls(room: Room) -> impl IntoView {
     let running = signal(room.has_active_room_call());
     let allowed = signal(false);
-    let direct = signal(false);
     let shown = stored(room.clone());
+    let joined = memo({
+        let room = room.clone();
+        move || current().is_some_and(|current| current.has(&room))
+    });
     spawn(async move {
         let mut changes = room.subscribe_info();
         loop {
@@ -180,7 +196,6 @@ pub fn Calls(room: Room) -> impl IntoView {
             allowed.set(room.power_levels().await.is_ok_and(|levels| {
                 levels.user_can_send_state(room.own_user_id(), StateEventType::CallMember)
             }));
-            direct.set(room.is_direct().await.unwrap_or_default());
             if changes.next().await.is_none() {
                 return;
             }
@@ -188,10 +203,7 @@ pub fn Calls(room: Room) -> impl IntoView {
     });
     ux! {
         if allowed.get() {
-            Start { room: shown.get(), kind: Kind::Video }
-            if direct.get() {
-                Start { room: shown.get(), kind: Kind::Voice }
-            }
+            Start { room: shown.get() }
             if running.get() {
                 Row {
                     padding: space::M,
@@ -199,9 +211,19 @@ pub fn Calls(room: Room) -> impl IntoView {
                     align: Align::Center,
                     background: LIME,
                     on_click: move || open(shown.get(), Kind::Voice),
-                    Icon { path: VIDEO, size: 22, color: INK }
-                    Text { grow: 1, font_size: size::BODY, color: INK, "A call is going on" }
-                    Text { font_size: size::BODY, weight: Weight::Semibold, color: INK, "Join" }
+                    Icon { path: icons::PHONE, size: 22, color: INK }
+                    if joined.get() {
+                        Text { grow: 1, font_size: size::BODY, color: INK, "Your call" }
+                        Text {
+                            font_size: size::BODY,
+                            weight: Weight::Semibold,
+                            color: INK,
+                            "Back to it"
+                        }
+                    } else {
+                        Text { grow: 1, font_size: size::BODY, color: INK, "A call is going on" }
+                        Text { font_size: size::BODY, weight: Weight::Semibold, color: INK, "Join" }
+                    }
                 }
             }
         }
@@ -209,22 +231,15 @@ pub fn Calls(room: Room) -> impl IntoView {
 }
 
 #[component]
-fn Start(room: Room, kind: Kind) -> impl IntoView {
-    let (icon, name) = match kind {
-        Kind::Voice => (icons::PHONE, "Voice call"),
-        Kind::Video => (VIDEO, "Video call"),
-    };
+fn Start(room: Room) -> impl IntoView {
     let room = stored(room);
-    header_action(icon, name, move || open(room.get(), kind));
+    header_action(icons::PHONE, "Voice call", move || open(room.get(), Kind::Voice));
     ux! {}
 }
 
 /// Whether the user is in the call of this room.
 pub fn is_open(room: &Room) -> bool {
-    current().is_some_and(|current| {
-        let id = |open: &Room| open.room_id() == room.room_id();
-        uxide::untrack(|| current.room.with(|open| open.as_ref().is_some_and(id)))
-    })
+    current().is_some_and(|current| uxide::untrack(|| current.has(room)))
 }
 
 pub fn open(room: Room, kind: Kind) {
@@ -287,7 +302,11 @@ fn Call(room: Room) -> impl IntoView {
     let was_there = std::cell::Cell::new(false);
     effect(move || {
         let is_there = current.room.with(Option::is_some);
-        let failed = || current.stage.with(|stage| matches!(stage, Stage::Failed(_)));
+        let failed = || {
+            current
+                .stage
+                .with(|stage| matches!(stage, Stage::Failed(_)))
+        };
         if was_there.replace(is_there) && !is_there && !uxide::untrack(failed) {
             pop();
         }
@@ -305,7 +324,11 @@ fn Call(room: Room) -> impl IntoView {
                 justify: Justify::Center,
                 Avatar { client: client, name: name, picture: picture, size: 128 }
                 Text { font_size: size::TITLE, weight: Weight::Semibold, text: move || name.get() }
-                Text { font_size: size::BODY, color: Color::SecondaryText, text: move || line.get() }
+                Text {
+                    font_size: size::BODY,
+                    color: Color::SecondaryText,
+                    text: move || line.get(),
+                }
             }
             Row {
                 gap: space::L,
@@ -335,7 +358,10 @@ fn Call(room: Room) -> impl IntoView {
                     justify: Justify::Center,
                     label: "Hang up",
                     on_click: || order(Order::Leave),
-                    View { rotate: 135.0, Icon { path: icons::PHONE, size: 28, color: Color::Background } }
+                    View {
+                        rotate: 135.0,
+                        Icon { path: icons::PHONE, size: 28, color: Color::Background }
+                    }
                 }
             }
         }

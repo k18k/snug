@@ -20,25 +20,30 @@ assets = "assets"
 # "https://push.example.com/_matrix/push/v1/notify". Without one there is no push. This one has the keys
 # of Snug itself: an app with another id needs its own, see push/README.md.
 push_gateway = "https://snug-push.mwdentry.stream/_matrix/push/v1/notify"
-# The page that calls run in, of Element or on a server of your own:
-# https://github.com/element-hq/element-call/blob/livekit/docs/self-hosting.md
-element_call = "https://call.element.io/room"
 
 # For the servers of dev/homeserver: `uxide run ios --variant dev`.
 [variant.dev]
 id = "io.github.k18k.snug.dev"
 name = "Snug (dev)"
-values = { element_call = "http://localhost:8010/room", push_gateway = "" }
+values = { push_gateway = "" }
 
 [ios]
+# For the sound and the picture of calls.
+frameworks = ["AudioToolbox", "AVFoundation", "CoreAudio", "CoreMedia", "CoreVideo", "GLKit", "Metal", "MetalKit", "Network", "OpenGLES", "QuartzCore", "VideoToolbox"]
 
 [android]
-# For calls. The web view asks for them when a call begins.
+# WebRTC in Java, see calls/webrtc.
+dependencies = ["calls/webrtc/libwebrtc.jar"]
+# For calls.
 permissions = [
     "android.permission.CAMERA",
     "android.permission.RECORD_AUDIO",
     "android.permission.MODIFY_AUDIO_SETTINGS",
 ]
+
+# WebRTC is written in Objective-C and C++.
+[ios.build_settings]
+OTHER_LDFLAGS = "-ObjC -lc++"
 
 [ios.info]
 NSCameraUsageDescription = "Takes photos that you send, and shows you to others in a call."

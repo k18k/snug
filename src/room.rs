@@ -376,6 +376,8 @@ fn is_news(event: TimelineEventType) -> bool {
             | Type::RoomHistoryVisibility
             | Type::RoomGuestAccess
             | Type::RoomCanonicalAlias
+            // Somebody has joined or left a call. That it began is a message of its own.
+            | Type::CallMember
     )
 }
 

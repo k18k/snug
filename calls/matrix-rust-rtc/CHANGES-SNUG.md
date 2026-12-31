@@ -6,4 +6,5 @@ This is [matrix-rust-rtc](https://github.com/element-hq/matrix-rust-rtc) of Elem
 - Only the six crates that Snug needs, without the ones for Swift, Kotlin and the web.
 - `Cargo.toml`: the released matrix-sdk 0.21 and ruma 0.18 instead of revisions of their repositories.
 - `matrix-rtc-matrix-sdk/src/rtc_requests.rs`: `HttpClient::raw()`, which that release needs.
+- `matrix-rtc-livekit/src/net/`: on Android the bundled roots verify certificates, as for homeservers in Snug.
 - `matrix-rtc-livekit/src/transport_impl.rs`: a microphone published without a format is the one of the phone.

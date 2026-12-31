@@ -13,7 +13,7 @@ been simplified. "Verified" below says what was really tried, and where.
 | 5 | Rooms: create, join, details, members, invite, leave | done |
 | 6 | Encryption: device verification, cross-signing, key backup, recovery | done |
 | 7 | Notifications while the app runs; push is prepared, but needs a gateway | done, without push |
-| 8 | Voice and video calls | done, against local servers |
+| 8 | Voice and video calls | voice done, against local servers; the picture is next |
 | 9 | Messages like Element Web: formatted text, mentions, threads, polls, voice messages, videos, places, forwarding, any reaction, earlier versions, pins, links, reports, search, captions, what a link is about | done |
 | 10 | Rooms and spaces like Element Web: spaces, favourites, roles, bans, who may join and read, address, picture, files, upgraded rooms, public rooms of other servers | done |
 | 11 | Account and settings like Element Web: name, picture, devices, notification rules and words, ignored people, password, closing, keys as a file | done |
@@ -62,13 +62,14 @@ emulator and in the simulator. A call rings: on the emulator over the lock scree
 and a caller who hangs up; in the simulator the system took the call, but it has no screen for one. **Not
 tried on phones.** After answering on a locked iPhone it has to be unlocked before the call shows.
 
-**8. Calls.** Element Call runs in a web view, and the widget driver of the SDK gives it what it needs of
-the room, but not its messages. A call between the simulator (ala) and the emulator (ola) in an encrypted
-chat, over the LiveKit of dev/homeserver: picture both ways, sound published by both (nobody listened to
-it). Without a device: that a running call is offered, and what Element Call is told.
-Not tried: more than two people, a real phone, a call that goes on with the screen off or the app in the background
-(the web view stops then), and `https://call.element.io`, which the app uses outside development. Calls
-need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so.
+**8. Calls.** Voice calls on a screen of the app, with the call engine of Element (MatrixRTC over LiveKit) and
+the microphone and loudspeaker of the phone. Tried in an encrypted chat over dev/homeserver: Snug on the
+simulator and Element Call in a browser view, and Snug on the simulator and on the emulator; ringing, joining,
+the timer, mute, the loudspeaker and hanging up on both sides. The sound that arrived was measured (no gaps),
+nobody listened to it. A test joins such a call without a device.
+**Not there yet:** the picture, a call that stays with the system on a locked iPhone, and the old calls for two
+(`m.call.*`). Not tried: phones, more than two people, and servers that announce calls in the old way only.
+Calls need a homeserver with a MatrixRTC backend (LiveKit); without one Snug says so.
 
 **Size.** Release: 30 MB on iOS, and 34 MB on Android for one processor. While developing: 58 and 62 MB
 (31 December 2026).
@@ -87,9 +88,8 @@ that really is another one, and an upgraded room.
 
 ## Decisions
 
-- **Element Call is loaded, not shipped.** Its licence is the AGPL and that of Snug MIT or Apache, it
-  would add about 20 MB, and web views give no camera to a page from a file. The address is
-  `element_call` in uxide.toml; whoever publishes Snug can host the page themselves.
+- **The call engine of Element is in the app, and so Snug is under the AGPL.** It brings the keys of a call,
+  getting back after a lost connection, and what Element X speaks. Only src/live.rs knows it.
 - **One tap, one action.** What asks the server goes through `action::run`, which says what went wrong and
   keeps two buttons of a screen from running at the same time.
 - **No previews of links in encrypted rooms.** The server looks at the page, so it would learn of the link.

@@ -75,8 +75,9 @@ fn platform_verifier(provider: Arc<CryptoProvider>) -> PlatformVerifier {
 }
 
 #[cfg(target_os = "android")]
-fn platform_verifier(provider: Arc<CryptoProvider>) -> PlatformVerifier {
-    Ok(Arc::new(super::android::AndroidVerifier::new(provider)))
+fn platform_verifier(_: Arc<CryptoProvider>) -> PlatformVerifier {
+    // Snug has no Java to ask the system with. It trusts the same list for its homeservers.
+    Err(rustls::Error::General("not set up in Snug".into()))
 }
 
 #[cfg(not(any(target_vendor = "apple", target_os = "android")))]

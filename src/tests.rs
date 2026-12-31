@@ -734,7 +734,7 @@ fn notifies_of_a_message_and_opens_its_room() {
 }
 
 #[test]
-fn a_call_gets_what_it_needs_of_the_room() {
+fn joins_a_call_and_hangs_up() {
     let (phone, friend, room) = chatting();
     // The friend is in a call.
     let (user, device) = (
@@ -759,26 +759,21 @@ fn a_call_gets_what_it_needs_of_the_room() {
     });
     assert!(phone.0.tap("Join"));
 
-    // The test plays Element Call, and is asked what it wants.
-    let page = |app: &Headless| Some(app.native_data("WebView")?["source"].as_str()?.to_owned());
-    phone.wait("the page of the call", |app| page(app).is_some());
-    let address = page(&phone.0).unwrap();
-    assert!(address.contains("intent=join_existing_dm"));
-    assert!(address.contains("perParticipantE2EE=true"));
-    let widget = address.split_once("widgetId=").unwrap().1;
-    let hello = serde_json::json!({
-        "api": "fromWidget", "widgetId": widget.split('&').next(), "requestId": "1",
-        "action": "content_loaded", "data": {},
+    phone.wait("the microphone", |app| {
+        app.reply_native("Sound.start", serde_json::Value::Null)
     });
-    assert!(phone.0.web_message(&hello.to_string()));
-    phone.wait("the question", |app| {
-        let calls = app.native_calls();
-        calls
-            .iter()
-            .any(|call| call.contains("toWidget") && call.contains("capabilities"))
-    });
-    let close = r#"{"api":"fromWidget","widgetId":"","requestId":"1","action":"io.element.close","data":{}}"#;
-    assert!(phone.0.web_message(close));
+    let is_in = |wanted: bool| {
+        let own = phone.0.texts().iter().any(|text| text.contains("0:0"));
+        own == wanted
+    };
+    phone.wait("the call", |_| is_in(true));
+    assert!(phone.0.tap("Mute"));
+    phone.wait("the button to speak again", |app| app.tap("Unmute"));
+    // The call goes on without its screen.
+    assert!(phone.0.back());
+    phone.see("Your call");
+    assert!(phone.0.tap("Your call"));
+    assert!(phone.0.tap("Hang up"));
     phone.see("A call is going on");
 }
 
