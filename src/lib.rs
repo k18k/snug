@@ -34,13 +34,15 @@ mod tour;
 mod ui;
 mod uiaa;
 mod verification;
+mod wake;
 
 use std::sync::LazyLock;
 
-use uxide::prelude::*;
+use uxide::{prelude::*, ringing::Ringing};
 
 use crate::{
     accounts::Accounts,
+    call::Kind,
     rooms::Rooms,
     sign_in::SignIn,
     ui::{Notice, Waiting},
@@ -52,6 +54,13 @@ pub enum Page {
     Home,
     #[route("/{user}/{room}")]
     Room { user: String, room: String },
+    /// A room, and the call in it on top: where an answered call goes.
+    #[route("/{user}/{room}/{kind}")]
+    Call {
+        user: String,
+        room: String,
+        kind: String,
+    },
 }
 
 #[component]
@@ -59,15 +68,26 @@ pub fn App() -> impl IntoView {
     ui::set_colors();
     let accounts = Accounts::new();
     provide_context(accounts);
+    wake::app_runs(accounts);
     spawn(accounts.restore());
     accounts.keep_reachable();
+    accounts.rest_behind();
+    wake::keep_token();
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
     routes(
         || Page::Home,
         move |page| match &page {
             Page::Home => {}
-            Page::Room { user, room } => room::arrive(accounts, user, room),
+            Page::Room { user, room } => room::arrive(accounts, user, room, None),
+            Page::Call { user, room, kind } => {
+                let kind = if kind == "voice" {
+                    Kind::Voice
+                } else {
+                    Kind::Video
+                };
+                room::arrive(accounts, user, room, Some(kind));
+            }
         },
     );
 
@@ -120,8 +140,16 @@ impl uxide::Runtime for Tokio {
     }
 }
 
+/// All that runs for a push message while the app is closed. On iOS it is a program of its own.
+#[uxide::wake]
+fn wake() {
+    uxide::set_runtime(Tokio);
+    Notifications::on_wake(notifications::woken);
+    Ringing::on_event(wake::called);
+}
+
 #[uxide::main]
 fn main() {
-    uxide::set_runtime(Tokio);
+    wake();
     uxide::launch(App);
 }

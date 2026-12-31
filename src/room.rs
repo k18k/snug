@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{
-        OwnedEventId, OwnedRoomId, UserId,
+        OwnedEventId, OwnedRoomId, RoomId, UserId,
         api::client::receipt::create_receipt::v3::ReceiptType,
         events::{
             AnyMessageLikeEventContent, AnySyncTimelineEvent, StateEventType, TimelineEventType,
@@ -26,7 +26,7 @@ use crate::{
     account::Account,
     accounts::Accounts,
     action::run,
-    call::Calls,
+    call::{self, Calls, Kind},
     composer::{Composer, Draft},
     describe,
     details::Details,
@@ -118,10 +118,10 @@ impl PartialEq for Chat {
 }
 
 /// The address of a room, for notifications.
-pub fn page(user: &UserId, room: &Room) -> Page {
+pub fn page(user: &UserId, room: &RoomId) -> Page {
     Page::Room {
         user: user.to_string(),
-        room: room.room_id().to_string(),
+        room: room.to_string(),
     }
 }
 
@@ -134,7 +134,7 @@ pub async fn direct(client: &Client, user: &UserId) -> Result<Room, Error> {
 }
 
 pub fn open(account: &Account, room: &Room) {
-    go(page(&account.user_id, room));
+    go(page(&account.user_id, room.room_id()));
 }
 
 /// Another view of a room, on top of the conversation.
@@ -148,7 +148,7 @@ pub fn show(account: &Account, room: &Room, focus: Focus) {
 }
 
 /// Shows the room of an address, in the account that it belongs to.
-pub fn arrive(accounts: Accounts, user: &str, room: &str) {
+pub fn arrive(accounts: Accounts, user: &str, room: &str, kind: Option<Kind>) {
     let list = accounts.list();
     let account = list.iter().find(|account| account.user_id == user);
     let room_id = OwnedRoomId::try_from(room);
@@ -157,26 +157,30 @@ pub fn arrive(accounts: Accounts, user: &str, room: &str) {
         .and_then(|(account, id)| Some((account.clone(), account.client.get_room(&id)?)));
     match found {
         Some((account, room)) if list.first() == Some(&account) => {
+            let shown = room.clone();
             push(
                 rooms::name(&room),
-                move || ux! { RoomScreen { account: account.clone(), room: room.clone() } },
+                move || ux! { RoomScreen { account: account.clone(), room: shown.clone() } },
             );
+            if let Some(kind) = kind {
+                call::open(room, kind);
+            }
         }
         Some((account, room)) => spawn(async move {
             accounts.show(&account).await;
             open(&account, &room);
+            if let Some(kind) = kind {
+                call::open(room, kind);
+            }
         }),
         // A tap on a notification has started the app, and the accounts are not open yet.
         None if matches!(accounts.get(), Load::Loading) => {
-            let page = Page::Room {
-                user: user.to_owned(),
-                room: room.to_owned(),
-            };
+            let (user, room) = (user.to_owned(), room.to_owned());
             spawn(async move {
                 while matches!(accounts.get(), Load::Loading) {
                     sleep(50).await;
                 }
-                go(page);
+                arrive(accounts, &user, &room, kind);
             });
         }
         None => {}

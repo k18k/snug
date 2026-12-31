@@ -28,6 +28,14 @@ apps:
   io.github.k18k.snug.ios.sandbox:
     <<: *apple
     platform: sandbox
+  # A call. Snug asks for these itself, once it has read on the phone that somebody calls.
+  io.github.k18k.snug.ios.voip: &call
+    <<: *apple
+    topic: io.github.k18k.snug.voip
+    push_type: voip
+  io.github.k18k.snug.ios.voip.sandbox:
+    <<: *call
+    platform: sandbox
   io.github.k18k.snug.android:
     type: gcm
     api_version: v1

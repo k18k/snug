@@ -56,15 +56,17 @@ Notification Center; the tap was not tried there.
 iOS stops an app soon after it is left, so news in the background need push. That part is written
 (the token goes to every server as a pusher that never gets the words of a message; through Apple on
 iOS and Firebase on Android), and the gateway of [push/](push/README.md) runs for the app of the stores.
-On the emulator a message arrived while the app was closed. Apple took the key of the gateway, but **no
-message was sent to an iPhone yet**. The words are always "New message", and a tap opens the app, not
-the room.
+The gateway learns the ID of a message only. The phone looks
+for the message itself, also while the app is closed, and shows what it says: tried with real keys on the
+emulator and in the simulator. A call rings: on the emulator over the lock screen, with answering, declining
+and a caller who hangs up; in the simulator the system took the call, but it has no screen for one. **Not
+tried on phones.** After answering on a locked iPhone it has to be unlocked before the call shows.
 
 **8. Calls.** Element Call runs in a web view, and the widget driver of the SDK gives it what it needs of
 the room, but not its messages. A call between the simulator (ala) and the emulator (ola) in an encrypted
 chat, over the LiveKit of dev/homeserver: picture both ways, sound published by both (nobody listened to
 it). Without a device: that a running call is offered, and what Element Call is told.
-Not tried: more than two people, a real phone, a call with the screen off or the app in the background
+Not tried: more than two people, a real phone, a call that goes on with the screen off or the app in the background
 (the web view stops then), and `https://call.element.io`, which the app uses outside development. Calls
 need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so. A call does not
 ring on a phone where the app is closed: that needs push.

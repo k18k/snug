@@ -27,3 +27,7 @@ opt-level = "s"
 
 # A workspace of its own, even when created inside another project.
 [workspace]
+
+# Until Uxide 0.11 is there: https://github.com/k18k/uxide/pull/212
+[patch.crates-io]
+uxide = { git = "https://github.com/k18k/uxide", branch = "wake-and-ring" }

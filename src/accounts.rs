@@ -1,5 +1,7 @@
 //! All accounts of this phone. The first one is on the screen.
 
+use std::cell::Cell;
+
 use matrix_sdk::{Client, SessionChange};
 use uxide::{notifications::PushToken, prelude::*};
 
@@ -9,7 +11,7 @@ use crate::{
     notifications,
 };
 
-const KEY: &str = "accounts";
+pub const KEY: &str = "accounts";
 
 #[derive(Clone, Copy)]
 pub struct Accounts(Signal<Load<Vec<Account>>>);
@@ -121,11 +123,39 @@ impl Accounts {
     }
 
     async fn save(self) {
-        let saved: Vec<Saved> = self.list().iter().filter_map(Account::to_save).collect();
+        let saved: Vec<Saved> = self
+            .list()
+            .iter()
+            .filter_map(|account| Saved::of(&account.client, &account.store))
+            .collect();
         match serde_json::to_string(&saved) {
             Ok(saved) => Secrets::set(KEY, saved).await,
             Err(error) => alert("The accounts were not saved", &error),
         }
+    }
+
+    /// iOS ends an app that sleeps with a database open for writing, if it shares that with another program:
+    /// here the one for push messages, which looks for news as long as the app is behind.
+    pub fn rest_behind(self) {
+        if !cfg!(target_os = "ios") {
+            return;
+        }
+        let was_behind = Cell::new(false);
+        effect(move || {
+            let is_behind = app_state() == AppState::Background;
+            if was_behind.replace(is_behind) == is_behind {
+                return;
+            }
+            for account in uxide::untrack(|| self.list()) {
+                spawn(async move {
+                    if is_behind {
+                        account.sync.stop().await;
+                    } else {
+                        account.sync.start().await;
+                    }
+                });
+            }
+        });
     }
 
     /// Tells the servers of all accounts where this phone is, also of one that comes later.
@@ -140,6 +170,8 @@ impl Accounts {
                 });
             }
         });
+        // The sync of the app hears of everything itself while it is in front.
+        Notifications::on_message(|_| false);
         // Apple and Google may give a new one at any time.
         Notifications::on_token(move |token| spawn(self.push_to(token)));
     }

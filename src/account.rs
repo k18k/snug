@@ -3,9 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use matrix_sdk::{
-    AuthSession, Client, ClientBuilder, SqliteStoreConfig, ThreadingSupport,
+    AuthSession, Client, ClientBuilder, SessionTokens, SqliteStoreConfig, ThreadingSupport,
     authentication::{matrix::MatrixSession, oauth::OAuthSession},
     config::SyncSettings,
+    cross_process_lock::CrossProcessLockConfig,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     executor::{AbortOnDrop, JoinHandleExt, spawn},
     reqwest::Url,
@@ -17,6 +18,9 @@ use matrix_sdk_ui::sync_service::SyncService;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+
+/// Who holds the databases while the app itself runs.
+pub const APP: &str = "app";
 
 /// What the secure storage of the phone keeps of an account.
 #[derive(Serialize, Deserialize)]
@@ -66,7 +70,8 @@ impl Store {
     }
 
     /// A client that keeps its data here. It still needs a homeserver.
-    pub fn client(&self) -> Result<ClientBuilder, Error> {
+    /// `holder` tells the app from the code that runs for a push message: both may use the databases.
+    pub fn client(&self, holder: &str) -> Result<ClientBuilder, Error> {
         let config = SqliteStoreConfig::new(Self::root()?.join(&self.folder)).key(Some(&self.key));
         let words = SearchIndexStoreKind::EncryptedDirectory(
             Self::root()?.join(&self.folder).join("words"),
@@ -78,6 +83,7 @@ impl Store {
             .disable_built_in_root_certificates()
             .add_root_certificates(authorities()?);
         Ok(client
+            .cross_process_store_config(CrossProcessLockConfig::multi_process(holder))
             .search_index_store(words)
             .sqlite_store_with_config_and_cache_path(config, None::<PathBuf>)
             .handle_refresh_tokens()
@@ -109,6 +115,84 @@ pub struct Account {
 impl PartialEq for Account {
     fn eq(&self, other: &Self) -> bool {
         self.store == other.store
+    }
+}
+
+/// Where the encrypted store has the tokens of an OAuth session. A server gives out each of them once, and
+/// both the app and the code for push messages may ask for new ones.
+const TOKENS: &[u8] = b"snug.tokens";
+
+async fn kept_tokens(client: &Client) -> Result<Option<SessionTokens>, Error> {
+    let kept = client.state_store().get_custom_value(TOKENS).await?;
+    Ok(kept.map(|kept| serde_json::from_slice(&kept)).transpose()?)
+}
+
+/// Waits for something async where the SDK wants an answer at once, on any of its threads.
+fn wait<T: Send>(work: impl Future<Output = Result<T, Error>> + Send) -> Result<T, Error> {
+    std::thread::scope(|scope| scope.spawn(|| crate::TOKIO.block_on(work)).join())
+        .map_err(|_| "The tokens were not read.")?
+}
+
+/// Lets only one of both renew the session at a time, and the other one take over what it got. To be called
+/// before the client has a session.
+pub async fn share_tokens(client: &Client, holder: &str) -> Result<(), Error> {
+    client.set_session_callbacks(
+        Box::new(|client| {
+            wait(async move { Ok(kept_tokens(&client).await?.ok_or("No tokens.")?) })
+        }),
+        Box::new(|client| {
+            wait(async move {
+                let tokens = client.session_tokens().ok_or("No session.")?;
+                let tokens = serde_json::to_vec(&tokens)?;
+                client
+                    .state_store()
+                    .set_custom_value(TOKENS, tokens)
+                    .await?;
+                Ok(())
+            })
+        }),
+    )?;
+    let lock = client.oauth();
+    Ok(lock
+        .enable_cross_process_refresh_lock(holder.into())
+        .await?)
+}
+
+impl Saved {
+    /// The client of this account, signed in but without a sync.
+    pub async fn open(self, holder: &str) -> Result<(Client, Store), Error> {
+        let client = self
+            .store
+            .client(holder)?
+            .homeserver_url(self.homeserver)
+            .build()
+            .await?;
+        client
+            .restore_session(match self.session {
+                Session::OAuth(mut session) => {
+                    share_tokens(&client, holder).await?;
+                    if let Some(newest) = kept_tokens(&client).await? {
+                        session.user.tokens = newest;
+                    }
+                    AuthSession::from(session)
+                }
+                Session::Matrix(session) => session.into(),
+            })
+            .await?;
+        Ok((client, self.store))
+    }
+
+    /// `None` once the account is signed out.
+    pub fn of(client: &Client, store: &Store) -> Option<Self> {
+        Some(Self {
+            homeserver: client.homeserver(),
+            session: match client.session()? {
+                AuthSession::OAuth(session) => Session::OAuth(*session),
+                AuthSession::Matrix(session) => Session::Matrix(session),
+                _ => return None,
+            },
+            store: store.clone(),
+        })
     }
 }
 
@@ -167,31 +251,7 @@ impl Account {
     }
 
     pub async fn restore(saved: Saved) -> Result<Self, Error> {
-        let client = saved
-            .store
-            .client()?
-            .homeserver_url(saved.homeserver)
-            .build()
-            .await?;
-        client
-            .restore_session(match saved.session {
-                Session::OAuth(session) => AuthSession::from(session),
-                Session::Matrix(session) => session.into(),
-            })
-            .await?;
-        Self::start(client, saved.store).await
-    }
-
-    /// `None` once the account is signed out.
-    pub fn to_save(&self) -> Option<Saved> {
-        Some(Saved {
-            homeserver: self.client.homeserver(),
-            session: match self.client.session()? {
-                AuthSession::OAuth(session) => Session::OAuth(*session),
-                AuthSession::Matrix(session) => Session::Matrix(session),
-                _ => return None,
-            },
-            store: self.store.clone(),
-        })
+        let (client, store) = saved.open(APP).await?;
+        Self::start(client, store).await
     }
 }

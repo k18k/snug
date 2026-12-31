@@ -2,12 +2,12 @@
 //! encryption are its work (MatrixRTC over LiveKit). The widget driver of the SDK gives it what it
 //! needs of the room.
 
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 
 use matrix_sdk::{
     Room,
     ruma::{
-        TransactionId,
+        OwnedRoomId, TransactionId,
         events::{MessageLikeEventType, StateEventType},
     },
     widget::{
@@ -41,7 +41,7 @@ const VIDEO: &str =
     "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z M15 11l6-3v8l-6-3";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub enum Kind {
     Voice,
     Video,
 }
@@ -126,7 +126,16 @@ fn Start(room: Room, kind: Kind) -> impl IntoView {
     ux! {}
 }
 
-fn open(room: Room, kind: Kind) {
+thread_local! {
+    static OPEN: RefCell<Option<OwnedRoomId>> = const { RefCell::new(None) };
+}
+
+/// Whether the user is in the call of this room.
+pub fn is_open(room: &Room) -> bool {
+    OPEN.with_borrow(|open| open.as_deref() == Some(room.room_id()))
+}
+
+pub fn open(room: Room, kind: Kind) {
     hide_keyboard();
     push(
         "Call",
@@ -138,6 +147,8 @@ fn open(room: Room, kind: Kind) {
 #[component]
 fn Call(room: Room, kind: Kind) -> impl IntoView {
     keep_screen_on(true);
+    OPEN.set(Some(room.room_id().to_owned()));
+    uxide::on_cleanup(|| OPEN.set(None));
     let ready = signal(Load::<Fixed<(WidgetSettings, String)>>::Loading);
     let shown = stored(room.clone());
     spawn(async move {

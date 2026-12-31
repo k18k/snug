@@ -18,7 +18,7 @@ use matrix_sdk::{
 use uxide::{prelude::*, sign_in::SignInError};
 
 use crate::{
-    account::Store,
+    account::{APP, Store, share_tokens},
     accounts::Accounts,
     error::{Error, explain},
     ui::{Field, FieldKind, Form, MainButton, Mark, Note, size},
@@ -91,14 +91,17 @@ impl Server {
     async fn discover(name: &str) -> Result<Self, Error> {
         let store = Store::new()?;
         let client = store
-            .client()?
+            .client(APP)?
             .server_name_or_homeserver_url(name.trim())
             .build()
             .await?;
         let offer = match client.oauth().server_metadata().await {
-            Ok(server) => Offer::OAuth {
-                can_create: server.prompt_values_supported.contains(&Prompt::Create),
-            },
+            Ok(server) => {
+                share_tokens(&client, APP).await?;
+                Offer::OAuth {
+                    can_create: server.prompt_values_supported.contains(&Prompt::Create),
+                }
+            }
             Err(error) if error.is_not_supported() => Self::legacy_offer(&client).await?,
             Err(error) => return Err(error.into()),
         };

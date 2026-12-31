@@ -27,7 +27,10 @@ use matrix_sdk::{
 };
 use uxide::headless::Headless;
 
-use crate::{App, TOKIO, Tokio};
+use crate::{
+    App, TOKIO, Tokio,
+    account::{APP, Saved},
+};
 
 const PASSWORD_SERVER: &str = "http://localhost:8008";
 const OAUTH_SERVER: &str = "http://localhost:8009";
@@ -40,6 +43,17 @@ impl Phone {
         let phone = Self(Headless::mount(App));
         assert!(phone.0.reply_native("Secrets.get", None::<String>));
         phone
+    }
+
+    /// What the app has put into the secure storage last.
+    fn saved(&self) -> String {
+        let calls = self.0.native_calls();
+        let last = calls.iter().rev().find_map(|call| {
+            let set = call.strip_prefix("Secrets.set(")?.strip_suffix(')')?;
+            let set: serde_json::Value = serde_json::from_str(set).ok()?;
+            set["value"].as_str().map(str::to_owned)
+        });
+        last.expect("nothing was saved")
     }
 
     /// The address that the app has opened for signing in.
@@ -251,6 +265,33 @@ fn the_newest_way_in_is_oauth() {
     phone.see("No rooms yet");
     assert!(phone.0.click("Accounts"));
     phone.see("@ala:localhost:8009");
+}
+
+/// On iOS the app and the program for push messages are two, and the server gives out each token once.
+#[test]
+fn two_that_share_an_account_share_its_new_tokens() {
+    let phone = Phone::new();
+    phone.find_server(OAUTH_SERVER);
+    phone.wait("the sign-in page", |app| app.tap("Open the sign-in page"));
+    let page = phone.page();
+    assert!(phone.0.sign_in(&browse(&page)));
+    phone.see("No rooms yet");
+    let saved = phone.saved();
+    let open = |holder: &'static str| {
+        let saved: Vec<Saved> = serde_json::from_str(&saved).unwrap();
+        let saved = saved.into_iter().next().unwrap();
+        TOKIO.block_on(saved.open(holder)).unwrap().0
+    };
+    let (app, wake) = (open(APP), open("wake"));
+    TOKIO.block_on(async {
+        for client in [&wake, &app, &wake, &app] {
+            client.refresh_access_token().await.unwrap();
+            client.whoami().await.unwrap();
+        }
+        let tokens = |client: &Client| client.session_tokens().unwrap();
+        // The second one has not asked for another, but taken what the first one got.
+        assert!(tokens(&app) == tokens(&wake));
+    });
 }
 
 #[test]
@@ -498,9 +539,14 @@ fn finds_the_public_rooms_of_a_server_and_what_a_link_is_about() {
     // The test server talks to no other, so it is asked about itself.
     let server = "Server with public rooms, such as matrix.org";
     assert!(phone.0.type_text(server, "localhost"));
-    phone.wait("the room", |app| {
-        app.click(&format!("Club of {}", friend.name))
-    });
+    // Other tests have left theirs there, and only some rows fit on the screen.
+    let club = format!("Club of {}", friend.name);
+    assert!(
+        phone
+            .0
+            .type_text("Name, @name:server or #room:server", &club)
+    );
+    phone.wait("the room", |app| app.click(&club));
     phone.wait("the field", |app| {
         app.type_text("Message", "Look: http://element-call:8080/")
     });
@@ -638,7 +684,9 @@ fn two_devices_compare_emojis() {
     phone.see("show the same");
     assert!(phone.0.tap("They are the same"));
     phone.see("Confirmed");
-    TOKIO.block_on(other).unwrap();
+    let other =
+        TOKIO.block_on(async { tokio::time::timeout(Duration::from_secs(20), other).await });
+    other.expect("the other device was never done").unwrap();
     assert!(phone.0.tap("Done"));
     phone.wait("the device to be confirmed", |app| {
         !app.texts()
