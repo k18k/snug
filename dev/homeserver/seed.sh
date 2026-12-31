@@ -30,17 +30,18 @@ for SERVER in http://localhost:8009 http://localhost:8008; do
     register ola ola-dev-password
 done
 
-# Rooms for the administrator, so that a new server has something to list.
-token=$(curl -s -X POST "$SERVER/_matrix/client/v3/login" -H 'Content-Type: application/json' \
-    -d '{"type":"m.login.password","identifier":{"type":"m.id.user","user":"admin"},"password":"admin"}' |
-    sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+login() {
+    curl -s -X POST "$SERVER/_matrix/client/v3/login" -H 'Content-Type: application/json' \
+        -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$1\"},\"password\":\"$2\"}" |
+        sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'
+}
 
 room() {
-    name="$1"
-    alias="$2"
+    alias="$1"
+    settings="$2"
     answer=$(curl -s -X POST "$SERVER/_matrix/client/v3/createRoom" \
         -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
-        -d "{\"name\":\"$name\",\"room_alias_name\":\"$alias\",\"preset\":\"public_chat\",\"visibility\":\"public\"}")
+        -d "{\"room_alias_name\":\"$alias\",$settings}")
     case "$answer" in
         *'"room_id"'*) echo "created  #$alias:localhost" ;;
         *M_ROOM_IN_USE*) echo "exists   #$alias:localhost" ;;
@@ -48,5 +49,23 @@ room() {
     esac
 }
 
-room General general
-room Rust rust
+# Rooms for the administrator, so that a new server has something to list.
+token=$(login admin admin)
+room general '"name":"General","preset":"public_chat","visibility":"public"'
+room rust '"name":"Rust","preset":"public_chat","visibility":"public"'
+
+# An encrypted chat of ala and ola, for calls between two phones.
+token=$(login ala ala-dev-password)
+room ala-and-ola '"is_direct":true,"preset":"trusted_private_chat","invite":["@ola:localhost"],
+    "initial_state":[{"type":"m.room.encryption","content":{"algorithm":"m.megolm.v1.aes-sha2"}}]'
+chat=$(curl -s "$SERVER/_matrix/client/v3/directory/room/%23ala-and-ola:localhost" |
+    sed -n 's/.*"room_id":"\([^"]*\)".*/\1/p')
+direct() {
+    curl -s -o /dev/null -X PUT -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
+        "$SERVER/_matrix/client/v3/user/$1/account_data/m.direct" -d "{\"$2\":[\"$chat\"]}"
+}
+direct @ala:localhost @ola:localhost
+token=$(login ola ola-dev-password)
+curl -s -o /dev/null -X POST -H "Authorization: Bearer $token" \
+    "$SERVER/_matrix/client/v3/join/$chat" -d '{}'
+direct @ola:localhost @ala:localhost

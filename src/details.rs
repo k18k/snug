@@ -15,6 +15,7 @@ use uxide::prelude::*;
 
 use crate::{
     account::Account,
+    action::run,
     error::{Error, explain},
     media::Avatar,
     people::{Address, Finder, Line, Scope},
@@ -22,6 +23,8 @@ use crate::{
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
     verification::Verify,
 };
+
+const PROBLEM: &str = "That did not work";
 
 /// What a row shows of a member.
 #[derive(Clone, PartialEq)]
@@ -50,6 +53,7 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
     let encrypted = room.encryption_state().is_encrypted();
     let client = room.client();
     let (account, room) = (stored(account), stored(room));
+    let busy = signal(false);
 
     spawn(async move {
         let room = room.get();
@@ -84,7 +88,13 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
         confirm(
             "Leave the room?",
             "To come back to a private room, somebody has to invite you.",
-            move || attempt(async move { Ok(room.get().leave().await?) }, pop_to_root),
+            move || {
+                run(busy, PROBLEM, async move {
+                    room.get().leave().await?;
+                    pop_to_root();
+                    Ok(())
+                })
+            },
         )
     };
 
@@ -180,19 +190,6 @@ fn person(member: &RoomMember) -> Person {
     }
 }
 
-/// Does something with the server; then `after`, or a dialog with what went wrong.
-fn attempt(
-    work: impl Future<Output = Result<(), Error>> + 'static,
-    after: impl FnOnce() + 'static,
-) {
-    spawn(async move {
-        match work.await {
-            Ok(()) => after(),
-            Err(error) => alert("That did not work", &explain(&error)),
-        }
-    });
-}
-
 #[component]
 fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> impl IntoView {
     let client = room.client();
@@ -217,41 +214,31 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
         ux! { Line { client: client, name: name, detail: detail, picture: picture } }
     };
     let here = stored((account, room, person));
+    let busy = signal(false);
     let write = move || {
-        attempt(
-            async move {
-                let (account, _, person) = here.get();
-                let room = match account.client.get_dm_room(&person.id) {
-                    Some(room) => room,
-                    None => account.client.create_dm(&person.id).await?,
-                };
-                pop_to_root();
-                room::open(&account, &room);
-                Ok(())
-            },
-            || {},
-        )
+        run(busy, PROBLEM, async move {
+            let (account, _, person) = here.get();
+            let room = room::direct(&account.client, &person.id).await?;
+            pop_to_root();
+            room::open(&account, &room);
+            Ok(())
+        })
     };
     let verify = move || {
-        attempt(
-            async move {
-                let (account, _, person) = here.get();
-                let identity = account
-                    .client
-                    .encryption()
-                    .request_user_identity(&person.id)
-                    .await?;
-                let request = identity
-                    .ok_or("This person has no keys yet.")?
-                    .request_verification()
-                    .await?;
-                sheet(
-                    move || ux! { Stack { title: "Compare", Verify { request: request.clone() } } },
-                );
-                Ok(())
-            },
-            || {},
-        )
+        run(busy, PROBLEM, async move {
+            let (account, _, person) = here.get();
+            let identity = account
+                .client
+                .encryption()
+                .request_user_identity(&person.id)
+                .await?;
+            let request = identity
+                .ok_or("This person has no keys yet.")?
+                .request_verification()
+                .await?;
+            sheet(move || ux! { Stack { title: "Compare", Verify { request: request.clone() } } });
+            Ok(())
+        })
     };
     let remove = move || {
         let (_, room, person) = here.get();
@@ -260,7 +247,9 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
             &format!("{} can come back only when invited.", person.name),
             move || {
                 let (room, id) = (room.clone(), person.id.clone());
-                attempt(async move { Ok(room.kick_user(&id, None).await?) }, || {})
+                run(busy, PROBLEM, async move {
+                    Ok(room.kick_user(&id, None).await?)
+                })
             },
         )
     };
@@ -344,9 +333,14 @@ fn Notify(room: Room) -> impl IntoView {
 fn Invite(room: Room) -> impl IntoView {
     let client = room.client();
     let room = stored(room);
+    let busy = signal(false);
     let pick = move |address: Address| {
         if let Address::Person(user) = address {
-            attempt(async move { Ok(invite_to(&room.get(), &user).await?) }, pop);
+            run(busy, PROBLEM, async move {
+                invite_to(&room.get(), &user).await?;
+                pop();
+                Ok(())
+            });
         }
     };
     ux! { Form { Finder { client: client, scope: Scope::People, on_pick: pick } } }
@@ -373,29 +367,19 @@ fn Edit(room: Room, name: Signal<String>, topic: Signal<String>) -> impl IntoVie
     let busy = signal(false);
     let room = stored(room);
     let save = move || {
-        busy.set(true);
-        attempt(
-            async move {
-                let room = room.get();
-                let saved = async {
-                    if new_name.get() != name.get() {
-                        room.set_name(new_name.get()).await?;
-                    }
-                    if new_topic.get() != topic.get() {
-                        room.set_room_topic(&new_topic.get()).await?;
-                    }
-                    Ok(())
-                };
-                let saved = saved.await;
-                busy.set(false);
-                saved
-            },
-            move || {
+        run(busy, PROBLEM, async move {
+            let room = room.get();
+            if new_name.get() != name.get() {
+                room.set_name(new_name.get()).await?;
                 name.set(new_name.get());
+            }
+            if new_topic.get() != topic.get() {
+                room.set_room_topic(&new_topic.get()).await?;
                 topic.set(new_topic.get());
-                pop();
-            },
-        );
+            }
+            pop();
+            Ok(())
+        });
     };
     ux! {
         Form {

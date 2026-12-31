@@ -3,7 +3,10 @@
 
 #[uxide::tests]
 mod tests {
-    use uxide::{prelude::timestamp, testing::Driver};
+    use uxide::{
+        prelude::{sleep, timestamp},
+        testing::Driver,
+    };
 
     async fn sign_in(app: &Driver, name: &str, password: &str) {
         app.type_into("Server", "http://localhost:8008").await;
@@ -91,5 +94,27 @@ mod tests {
         app.tap("Make a recovery key").await;
         app.see("This is shown only once").await;
         app.screenshot("recovery-key").await;
+    }
+
+    /// Two phones at the same time call each other: ala on an iPhone, ola on Android.
+    async fn call(app: Driver) {
+        if app.headless().is_some() {
+            return;
+        }
+        let me = if cfg!(target_os = "ios") {
+            "ala"
+        } else {
+            "ola"
+        };
+        sign_in(&app, me, &format!("{me}-dev-password")).await;
+        // The phone asks about notifications now.
+        sleep(5_000).await;
+        app.tap("ala-and-ola").await;
+        app.see("Attach").await;
+        app.tap("Video call").await;
+        for picture in ["call-1", "call-2", "call-3", "call-4"] {
+            sleep(12_000).await;
+            app.screenshot(picture).await;
+        }
     }
 }

@@ -32,3 +32,9 @@ What Snug had to work around in Uxide 0.9, for fixing it upstream.
 - [#196](https://github.com/k18k/uxide/issues/196) **Android needs `CC_…` and `AR_…`** for crates with C code; Uxide sets only the linker. See
   dev/android-env.sh.
 - **`data_dir()` works on the main thread only.**
+- [#205](https://github.com/k18k/uxide/issues/205) **A button can be pressed again while its handler still runs.** Two taps made two rooms. Snug
+  has `action::run` for that.
+- [#206](https://github.com/k18k/uxide/issues/206) **Release builds are not made for size**, and an APK always has three processors. Snug sets
+  `[profile.release]` in Cargo.toml and strips the app for iOS in uxide.toml.
+- **A `WebView` cannot run a script before the page begins**, only when it is complete. Snug tries every 50 ms
+  until the bridge to Element Call is in (src/call.rs).

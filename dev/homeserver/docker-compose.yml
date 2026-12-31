@@ -7,6 +7,9 @@
 # same Wi-Fi: `BIND=0.0.0.0 docker compose up -d`, see README.md.
 #   http://localhost:8008    signs in with a password, or with SSO (always the same test user)
 #   http://localhost:8009    signs in with OAuth, in the browser
+#   http://localhost:8010    Element Call, the page that calls run in
+# Calls of the first server go through LiveKit (ports 7880 to 7882); on the Android emulator they
+# need `adb reverse` for 7880, 7881 and 8010 too.
 name: matrix-dev
 
 x-homeserver: &homeserver
@@ -32,7 +35,11 @@ services:
     <<: *homeserver
     ports:
       - ${BIND:-127.0.0.1}:8008:8008
-      - 127.0.0.1:5556:5556 # sso, which shares the network of this one
+      # sso and livekit share the network of this one.
+      - 127.0.0.1:5556:5556
+      - 127.0.0.1:7880:7880
+      - 127.0.0.1:7881:7881
+      - 127.0.0.1:7882:7882/udp
     configs: [identity-provider.toml]
     volumes:
       - db:/var/lib/tuwunel
@@ -42,6 +49,9 @@ services:
       TUWUNEL_SERVER_NAME: localhost
       TUWUNEL_PORT: 8008
       TUWUNEL_CONFIG: /identity-provider.toml
+      TUWUNEL_LIVEKIT__URL: ws://localhost:7880
+      TUWUNEL_LIVEKIT__API_KEY: dev-key
+      TUWUNEL_LIVEKIT__API_SECRET: dev-secret-that-is-long-enough-for-livekit
 
   # Another service that people sign in with. Its test connector asks nothing.
   sso:
@@ -51,6 +61,25 @@ services:
     network_mode: service:homeserver
     configs: [dex.yml]
     command: [dex, serve, /dex.yml]
+
+  # Sends sound and picture between the people in a call.
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    # So that `localhost:7880` is the same address for the homeserver and for the apps.
+    network_mode: service:homeserver
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc: { tcp_port: 7881, udp_port: 7882, node_ip: 127.0.0.1, use_external_ip: false }
+        keys: { dev-key: dev-secret-that-is-long-enough-for-livekit }
+        webhook: { api_key: dev-key, urls: ["http://localhost:8008/_tuwunel/livekit/webhook"] }
+
+  element-call:
+    image: ghcr.io/element-hq/element-call:latest
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:8010:8080
 
   homeserver-oauth:
     <<: *homeserver

@@ -3,6 +3,8 @@
 
 mod account;
 mod accounts;
+mod action;
+mod call;
 mod composer;
 mod describe;
 mod details;

@@ -491,8 +491,10 @@ fn joins_a_public_room_and_starts_a_chat() {
                 .0
                 .type_text(find, friend.client.user_id().unwrap().as_str())
         );
+        // An impatient user taps twice.
         phone.wait("the friend", |app| {
-            app.click(&friend.name) || app.click("Use this address")
+            let tap = || app.click(&friend.name) || app.click("Use this address");
+            tap() && tap()
         });
         phone.wait("the field", |app| app.type_text("Message", "Hello"));
         assert!(phone.0.click("Send"));
@@ -500,6 +502,8 @@ fn joins_a_public_room_and_starts_a_chat() {
         phone.wait("the invitation", |_| {
             !friend.client.invited_rooms().is_empty()
         });
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(friend.client.invited_rooms().len(), 1);
     });
 }
 
@@ -677,5 +681,57 @@ fn notifies_of_a_message_and_opens_its_room() {
         assert!(phone.0.open_link(&link));
         phone.see("Are you there?");
         assert_eq!(phone.0.address(), link);
+    });
+}
+
+#[test]
+fn a_call_gets_what_it_needs_of_the_room() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        // The friend is in a call.
+        let (user, device) = (
+            friend.client.user_id().unwrap(),
+            friend.client.device_id().unwrap(),
+        );
+        let member = serde_json::json!({
+            "application": "m.call", "call_id": "", "scope": "m.room", "device_id": device,
+            "expires": 14_400_000,
+            "focus_active": { "type": "livekit", "focus_selection": "oldest_membership" },
+            "foci_preferred": [],
+        });
+        let key = format!("_{user}_{device}");
+        TOKIO.block_on(async {
+            let kind = "org.matrix.msc3401.call.member";
+            room.send_state_event_raw(kind, &key, member).await.unwrap();
+        });
+        phone.see("A call is going on");
+        // Only for two people.
+        phone.wait("the button for a voice call", |app| {
+            app.header_actions().contains(&"Voice call".to_owned())
+        });
+        assert!(phone.0.tap("Join"));
+
+        // The test plays Element Call, and is asked what it wants.
+        let page =
+            |app: &Headless| Some(app.native_data("WebView")?["source"].as_str()?.to_owned());
+        phone.wait("the page of the call", |app| page(app).is_some());
+        let address = page(&phone.0).unwrap();
+        assert!(address.contains("intent=join_existing_dm"));
+        assert!(address.contains("perParticipantE2EE=true"));
+        let widget = address.split_once("widgetId=").unwrap().1;
+        let hello = serde_json::json!({
+            "api": "fromWidget", "widgetId": widget.split('&').next(), "requestId": "1",
+            "action": "content_loaded", "data": {},
+        });
+        assert!(phone.0.web_message(&hello.to_string()));
+        phone.wait("the question", |app| {
+            let calls = app.native_calls();
+            calls
+                .iter()
+                .any(|call| call.contains("toWidget") && call.contains("capabilities"))
+        });
+        let close = r#"{"api":"fromWidget","widgetId":"","requestId":"1","action":"io.element.close","data":{}}"#;
+        assert!(phone.0.web_message(close));
+        phone.see("A call is going on");
     });
 }

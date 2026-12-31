@@ -13,7 +13,24 @@ been simplified. "Verified" below says what was really tried, and where.
 | 5 | Rooms: create, join, details, members, invite, leave | done |
 | 6 | Encryption: device verification, cross-signing, key backup, recovery | done |
 | 7 | Notifications while the app runs; push is prepared, but needs a gateway | done, without push |
-| 8 | Voice and video calls | planned |
+| 8 | Voice and video calls | done, against local servers |
+| 9 | Messages like Element Web | next |
+| 10 | Rooms and spaces like Element Web | planned |
+| 11 | Account and settings like Element Web | planned |
+
+## What Element Web has and Snug does not yet
+
+The aim is that nothing is missing, and several accounts on top.
+
+- **Messages (9):** formatted text (bold, lists, quotes, code, links), mentions with suggestions, threads,
+  polls, voice messages, playing videos and sounds, places, forwarding, any emoji as a reaction, the
+  history of edits, pinned messages, links to messages, reporting, stickers, searching in messages.
+- **Rooms (10):** spaces, favourites and low priority, roles and rights, banning, picture and address of a
+  room, who may join and read, asking to join, public rooms of other servers, muting, marking as unread,
+  the files of a room, upgraded rooms.
+- **Account (11):** own name and picture, devices and ending their sessions, notification rules and
+  keywords, ignored people, changing the password, closing the account, exporting and importing keys,
+  signing in with a QR code.
 
 ## What was verified
 
@@ -48,12 +65,28 @@ never run**. It needs, from the owner: a push gateway such as Sygnal on a public
 (`push_gateway` in uxide.toml), an APNs key of a paid Apple team, and a Firebase project
 (`google-services.json` for the app, a service account for the gateway).
 
+**8. Calls.** Element Call runs in a web view, and the widget driver of the SDK gives it what it needs of
+the room, but not its messages. A call between the simulator (ala) and the emulator (ola) in an encrypted
+chat, over the LiveKit of dev/homeserver: picture both ways, sound published by both (nobody listened to
+it). Without a device: that a running call is offered, and what Element Call is told.
+Not tried: more than two people, a real phone, a call with the screen off or the app in the background
+(the web view stops then), and `https://call.element.io`, which the app uses outside development. Calls
+need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so. A call does not
+ring on a phone where the app is closed: that needs push.
+
+**Size.** Release builds went from 102.9 to 35.9 MB on iOS before symbols are taken out, and from 187 to
+74 MB on Android with three processors in one file; one processor needs 25 MB (31 December 2026).
+
 **Known gaps.** Without sliding sync, classic sync is used, but no test server lacks it, so that was not tried. Threads are shown as plain replies. Formatted text (bold, lists, links) is shown as
 the plain text that every message carries too. Videos and sounds are named, not played. Spaces are
 left out of the list. When the server ends a session, the account and its keys are removed here.
 
 ## Decisions
 
+- **Element Call is loaded, not shipped.** Its licence is the AGPL and that of Snug MIT or Apache, it
+  would add about 20 MB, and web views give no camera to a page from a file. The address is
+  `element_call` in uxide.toml; whoever publishes Snug can host the page themselves.
+- **One tap, one action.** Everything that asks the server goes through `action::run`.
 - **matrix-sdk-ui does the work.** `SyncService` syncs, `RoomListService` sorts and filters the
   rooms, `Timeline` builds the messages. The screens read the types of the SDK directly; there are
   no copies of them in Snug.

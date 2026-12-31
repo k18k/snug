@@ -8,7 +8,7 @@ use matrix_sdk::{
 use uxide::prelude::*;
 
 use crate::{
-    error::{Error, explain},
+    action::run,
     ui::{Field, FieldKind, Form, MainButton, Note, OWN, RADIUS, size, space},
     uiaa::{self, Answers},
     verification::Verify,
@@ -175,22 +175,6 @@ pub fn Security(client: Client) -> impl IntoView {
             }
         }
     }
-}
-
-/// Runs something while the button waits, and says what went wrong.
-fn run(
-    busy: Signal<bool>,
-    problem: &'static str,
-    work: impl Future<Output = Result<(), Error>> + 'static,
-) {
-    spawn(async move {
-        busy.set(true);
-        let done = work.await;
-        busy.set(false);
-        if let Err(error) = done {
-            alert(problem, &explain(&error));
-        }
-    });
 }
 
 #[component]

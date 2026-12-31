@@ -5,16 +5,22 @@ use matrix_sdk::{
     ruma::{
         api::client::room::{
             Visibility,
-            create_room::v3::{Request, RoomPreset},
+            create_room::{
+                RoomPowerLevelsContentOverride,
+                v3::{Request, RoomPreset},
+            },
         },
-        events::{InitialStateEvent, room::encryption::RoomEncryptionEventContent},
+        events::{InitialStateEvent, StateEventType, room::encryption::RoomEncryptionEventContent},
+        int,
+        serde::Raw,
     },
 };
 use uxide::prelude::*;
 
 use crate::{
     account::Account,
-    error::{Error, explain},
+    action::run,
+    error::Error,
     people::{Address, Finder, Scope},
     room,
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
@@ -24,16 +30,14 @@ use crate::{
 pub fn NewChat(account: Account) -> impl IntoView {
     let client = account.client.clone();
     let account = stored(account);
+    let busy = signal(false);
     let pick = move |address: Address| {
-        go(account.get(), async move {
+        go(busy, account.get(), async move {
             let client = account.get().client;
-            Ok(match address {
-                Address::Person(user) => match client.get_dm_room(&user) {
-                    Some(room) => room,
-                    None => client.create_dm(&user).await?,
-                },
-                Address::Room(room) => client.join_room_by_id_or_alias(&room, &[]).await?,
-            })
+            match address {
+                Address::Person(user) => room::direct(&client, &user).await,
+                Address::Room(room) => Ok(client.join_room_by_id_or_alias(&room, &[]).await?),
+            }
         })
     };
     ux! {
@@ -60,11 +64,16 @@ fn NewRoom(account: Account) -> impl IntoView {
         if wanted.is_empty() {
             return alert("The room needs a name", "Others see it in their list.");
         }
-        busy.set(true);
-        go(account.get(), async move {
+        go(busy, account.get(), async move {
             let mut request = Request::new();
             request.name = Some(wanted);
             request.topic = Some(topic.get()).filter(|topic| !topic.trim().is_empty());
+            // Calls are kept in the state of the room, which only its owners could change.
+            let mut levels = RoomPowerLevelsContentOverride::new();
+            levels
+                .events
+                .insert(StateEventType::CallMember.into(), int!(0));
+            request.power_level_content_override = Some(Raw::new(&levels)?);
             if public.get() {
                 request.preset = Some(RoomPreset::PublicChat);
                 request.visibility = Visibility::Public;
@@ -74,9 +83,7 @@ fn NewRoom(account: Account) -> impl IntoView {
                 request.initial_state =
                     vec![InitialStateEvent::with_empty_state_key(encryption).to_raw_any()];
             }
-            let created = account.get().client.create_room(request).await;
-            busy.set(false);
-            Ok(created?)
+            Ok(account.get().client.create_room(request).await?)
         });
     };
     ux! {
@@ -100,14 +107,15 @@ fn NewRoom(account: Account) -> impl IntoView {
 }
 
 /// Opens the room once it is there, in place of the screens that led to it.
-fn go(account: Account, room: impl Future<Output = Result<Room, Error>> + 'static) {
-    spawn(async move {
-        match room.await {
-            Ok(room) => {
-                pop_to_root();
-                room::open(&account, &room);
-            }
-            Err(error) => alert("That did not work", &explain(&error)),
-        }
+fn go(
+    busy: Signal<bool>,
+    account: Account,
+    room: impl Future<Output = Result<Room, Error>> + 'static,
+) {
+    run(busy, "That did not work", async move {
+        let room = room.await?;
+        pop_to_root();
+        room::open(&account, &room);
+        Ok(())
     });
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use matrix_sdk::{
-    Room, RoomState,
+    Client, Room, RoomState,
     ruma::{
         OwnedRoomId, UserId, api::client::receipt::create_receipt::v3::ReceiptType,
         events::TimelineEventType,
@@ -20,6 +20,8 @@ use crate::{
     Page,
     account::Account,
     accounts::Accounts,
+    action::run,
+    call::Calls,
     composer::{Composer, Draft},
     describe,
     details::Details,
@@ -63,6 +65,14 @@ pub fn page(user: &UserId, room: &Room) -> Page {
         user: user.to_string(),
         room: room.room_id().to_string(),
     }
+}
+
+/// The chat with a person: the one that is there, or a new one.
+pub async fn direct(client: &Client, user: &UserId) -> Result<Room, Error> {
+    Ok(match client.get_dm_room(user) {
+        Some(room) => room,
+        None => client.create_dm(user).await?,
+    })
 }
 
 pub fn open(account: &Account, room: &Room) {
@@ -146,20 +156,24 @@ fn Invitation(room: Room) -> impl IntoView {
         }
     });
     let decide = move |join: bool| {
-        spawn(async move {
-            busy.set(true);
+        run(busy, "That did not work", async move {
             let room = room.get();
-            let done = if join {
-                room.join().await
-            } else {
-                room.leave().await
-            };
-            busy.set(false);
-            match done {
-                Ok(()) if join => {} // the screen follows the room
-                Ok(()) => pop(),
-                Err(error) => alert("That did not work", &explain(&error.into())),
+            if !join {
+                room.leave().await?;
+                pop();
+                return Ok(());
             }
+            let invite = room.invite_details().await?;
+            let direct = room.is_direct().await?;
+            // The screen follows the room.
+            room.join().await?;
+            // The SDK forgets this when the sync is faster than the answer to joining, and then
+            // the next message to this person would start a second chat.
+            if direct && !room.is_direct().await? {
+                let me = room.client().account();
+                me.mark_as_dm(room.room_id(), &[invite.inviter_id]).await?;
+            }
+            Ok(())
         })
     };
     ux! {
@@ -205,6 +219,7 @@ fn Conversation(account: Account, room: Room) -> impl IntoView {
     let chat = signal(Load::<Chat>::Loading);
     let items = Rows::<Item>::new();
     let draft = signal(Draft::default());
+    let calls = stored(room.clone());
     spawn(async move {
         if let Err(error) = follow(account, room, chat, items, draft).await {
             chat.set(Load::Failed(explain(&error)));
@@ -214,6 +229,7 @@ fn Conversation(account: Account, room: Room) -> impl IntoView {
         View {
             grow: 1,
             background: Color::Background,
+            Calls { room: calls.get() }
             match chat.get() {
                 Load::Loading => { Waiting {} }
                 Load::Failed(error) => {
