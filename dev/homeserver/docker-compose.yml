@@ -1,35 +1,93 @@
-# A Matrix homeserver for development: tuwunel, on this computer only.
-#   docker compose up -d     start it      (first: colima start)
-#   docker compose down      stop it       (add -v to also delete all accounts and rooms)
+# Two Matrix homeservers for development (tuwunel), on this computer only.
+#   docker compose up -d     start them    (first: colima start)
+#   docker compose down      stop them     (add -v to also delete all accounts and rooms)
 #   ./seed.sh                create the test accounts
-# The app reaches it at http://localhost:8008 (iOS simulator)
-# and at http://10.0.2.2:8008 (Android emulator).
+# The apps reach them at the same addresses as this computer. The Android emulator needs
+# `adb reverse tcp:8008 tcp:8008` and `adb reverse tcp:8009 tcp:8009` for that.
+#   http://localhost:8008    signs in with a password, or with SSO (always the same test user)
+#   http://localhost:8009    signs in with OAuth, in the browser
 name: matrix-dev
+
+x-homeserver: &homeserver
+  image: ghcr.io/matrix-construct/tuwunel:latest
+  restart: unless-stopped
+  stop_grace_period: 2m
+
+x-settings: &settings
+  TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+  TUWUNEL_ADDRESS: 0.0.0.0
+  # Sign-up needs this token. It is for development only: the port is closed to other computers.
+  TUWUNEL_ALLOW_REGISTRATION: 'true'
+  TUWUNEL_REGISTRATION_TOKEN: dev-token
+  # No contact with other servers.
+  TUWUNEL_ALLOW_FEDERATION: 'false'
+  # No limits on signing in: tests sign in many times a minute. Never do this on a real server.
+  TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__PER_SECOND: '0'
+  TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND: '0'
+  TUWUNEL_RATE_LIMITING__LOGIN__FAILED__PER_SECOND: '0'
 
 services:
   homeserver:
-    image: ghcr.io/matrix-construct/tuwunel:latest
-    restart: unless-stopped
-    stop_grace_period: 2m
+    <<: *homeserver
     ports:
       - 127.0.0.1:8008:8008
+      - 127.0.0.1:5556:5556 # sso, which shares the network of this one
+    configs: [identity-provider.toml]
     volumes:
       - db:/var/lib/tuwunel
     environment:
-      # The part after the colon in user IDs: @ala:localhost. It can't change later.
+      <<: *settings
+      # The part after the @name: in user IDs: @ala:localhost. It can't change later.
       TUWUNEL_SERVER_NAME: localhost
-      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
-      TUWUNEL_ADDRESS: 0.0.0.0
       TUWUNEL_PORT: 8008
-      # Sign-up needs this token. It is for development only: the port is closed to other computers.
-      TUWUNEL_ALLOW_REGISTRATION: 'true'
-      TUWUNEL_REGISTRATION_TOKEN: dev-token
-      # No contact with other servers.
-      TUWUNEL_ALLOW_FEDERATION: 'false'
-      # No limits on signing in: tests sign in many times a minute. Never do this on a real server.
-      TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__PER_SECOND: '0'
-      TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND: '0'
-      TUWUNEL_RATE_LIMITING__LOGIN__FAILED__PER_SECOND: '0'
+      TUWUNEL_CONFIG: /identity-provider.toml
+
+  # Another service that people sign in with. Its test connector asks nothing.
+  sso:
+    image: ghcr.io/dexidp/dex:latest
+    restart: unless-stopped
+    # So that `localhost:5556` is the same address for the homeserver and for the browser.
+    network_mode: service:homeserver
+    configs: [dex.yml]
+    command: [dex, serve, /dex.yml]
+
+  homeserver-oauth:
+    <<: *homeserver
+    ports:
+      - 127.0.0.1:8009:8009
+    volumes:
+      - db-oauth:/var/lib/tuwunel
+    environment:
+      <<: *settings
+      TUWUNEL_SERVER_NAME: localhost:8009
+      TUWUNEL_PORT: 8009
+      # The server is its own OAuth provider for the accounts it has.
+      TUWUNEL_WELL_KNOWN__CLIENT: http://localhost:8009
+      TUWUNEL_AUTHENTICATION__OIDC__NATIVE_AUTH: 'true'
+
+configs:
+  identity-provider.toml:
+    content: |
+      [[global.identity_provider]]
+      brand = "dex"
+      name = "Test SSO"
+      client_id = "tuwunel"
+      client_secret = "dev-secret"
+      issuer_url = "http://localhost:5556/dex"
+      callback_url = "http://localhost:8008/_tuwunel/sso/callback/tuwunel"
+  dex.yml:
+    content: |
+      issuer: http://localhost:5556/dex
+      storage: { type: memory }
+      web: { http: 0.0.0.0:5556 }
+      oauth2: { skipApprovalScreen: true }
+      connectors: [{ type: mockCallback, id: mock, name: Mock }]
+      staticClients:
+        - id: tuwunel
+          name: tuwunel
+          secret: dev-secret
+          redirectURIs: [http://localhost:8008/_tuwunel/sso/callback/tuwunel]
 
 volumes:
   db:
+  db-oauth:

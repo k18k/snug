@@ -1,70 +1,101 @@
 // The types of matrix-sdk are nested deeply: tokio::spawn needs more steps to see that they are Send.
 #![recursion_limit = "256"]
 
-pub mod matrix;
+mod account;
+mod accounts;
+mod describe;
+mod error;
+mod media;
+mod profile;
+mod rooms;
+mod sign_in;
+#[cfg(test)]
+mod tests;
+mod tour;
+mod ui;
 
 use std::sync::LazyLock;
 
-use tokio::{runtime::Runtime, sync::watch};
 use uxide::prelude::*;
 
-#[derive(Clone, PartialEq)]
-enum Session {
-    SigningIn,
-    SignedIn { user_id: String, rooms: Vec<String> },
-    Failed(String),
-}
+use crate::{
+    accounts::Accounts,
+    rooms::Rooms,
+    sign_in::{Browser, SignIn},
+    ui::{Notice, Waiting},
+};
 
-/// Runs on tokio's threads, so it never holds up the screen. Each change goes to `updates`.
-async fn run_session(updates: &watch::Sender<Session>) -> Result<(), matrix::Error> {
-    let client = matrix::sign_in("http://localhost:8008", "admin", "admin").await?;
-    let user_id = client
-        .user_id()
-        .ok_or("the server gave no user id")?
-        .to_string();
-    loop {
-        let rooms = matrix::next_room_names(&client).await?;
-        updates.send_replace(Session::SignedIn {
-            user_id: user_id.clone(),
-            rooms,
-        });
-    }
+#[derive(Route)]
+enum Page {
+    #[route("/")]
+    Home,
+    /// Where the browser comes back to after signing in; see `sign_in::REDIRECT`.
+    #[route(
+        "/signed-in?code={code}&state={state}&loginToken={login_token}&error={error}&error_description={error_description}"
+    )]
+    SignedIn {
+        code: Option<String>,
+        state: Option<String>,
+        login_token: Option<String>,
+        error: Option<String>,
+        error_description: Option<String>,
+    },
 }
 
 #[component]
-fn App() -> impl IntoView {
-    let session = signal(Session::SigningIn);
-    let (updates, mut latest) = watch::channel(Session::SigningIn);
+pub fn App() -> impl IntoView {
+    ui::set_colors();
+    let accounts = Accounts::new();
+    let browser = Browser::default();
+    provide_context(accounts);
+    provide_context(browser.clone());
+    spawn(accounts.restore());
+    keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
-    let in_background = TOKIO.spawn(async move {
-        if let Err(error) = run_session(&updates).await {
-            updates.send_replace(Session::Failed(error.to_string()));
-        }
-    });
-    uxide::on_cleanup(move || in_background.abort());
-
-    uxide::spawn(async move {
-        while latest.changed().await.is_ok() {
-            session.set(latest.borrow_and_update().clone());
-        }
-    });
+    routes(
+        || Page::Home,
+        move |page| match &page {
+            Page::Home => {}
+            // The SDK reads the answer itself, so it gets the same query again.
+            Page::SignedIn { .. } => {
+                let address = page.address();
+                browser.came_back(
+                    address
+                        .split_once('?')
+                        .map_or("", |(_, query)| query)
+                        .to_owned(),
+                );
+            }
+        },
+    );
 
     ux! {
-        Stack {
-            title: "Snug",
-            View {
-                padding: 24,
-                gap: 16,
-                match session.get() {
-                    Session::SigningIn => Text { "Signing in…" },
-                    Session::Failed(error) => Text { "{error}" },
-                    Session::SignedIn { user_id, rooms } => View {
-                        gap: 8,
-                        Text { "Welcome {user_id}" }
-                        for room in rooms.clone() {
-                            Text { "{room}" }
-                        }
-                    },
+        match accounts.get() {
+            Load::Loading => { Waiting {} }
+            Load::Failed(error) => {
+                View {
+                    grow: 1,
+                    padding_bottom: ui::space::XL,
+                    background: Color::Background,
+                    Notice { icon: icons::LOCK, title: "Your accounts did not open", text: error }
+                    Button { on_click: move || spawn(accounts.restore()), "Try again" }
+                    Button {
+                        on_click: move || {
+                            confirm(
+                                "Start over?",
+                                "This removes all accounts and their messages from this phone. They stay on their servers.",
+                                move || spawn(accounts.forget_all()),
+                            )
+                        },
+                        "Start over"
+                    }
+                }
+            }
+            Load::Ready(list) => {
+                if let Some(account) = list.first().cloned() {
+                    Rooms { account: account }
+                } else {
+                    Stack { title: "Snug", SignIn {} }
                 }
             }
         }
@@ -72,13 +103,22 @@ fn App() -> impl IntoView {
 }
 
 /// The threads for everything that waits for the network.
-static TOKIO: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().expect("tokio could not start"));
+static TOKIO: LazyLock<tokio::runtime::Runtime> =
+    LazyLock::new(|| tokio::runtime::Runtime::new().expect("tokio could not start"));
 
 struct Tokio;
 
+impl Tokio {
+    /// Uxide enters its runtime for async code only, but a client of matrix-sdk also needs tokio
+    /// when it is dropped, such as with the screen that held it. So the main thread never leaves.
+    fn start() {
+        std::mem::forget(TOKIO.enter());
+        uxide::set_runtime(Self);
+    }
+}
+
 impl uxide::Runtime for Tokio {
     fn enter(&self, run: &mut dyn FnMut()) {
-        let _inside = TOKIO.enter();
         run();
     }
     fn background(&self, work: Box<dyn FnOnce() + Send>) {
@@ -88,6 +128,6 @@ impl uxide::Runtime for Tokio {
 
 #[uxide::main]
 fn main() {
-    uxide::set_runtime(Tokio);
+    Tokio::start();
     uxide::launch(App);
 }

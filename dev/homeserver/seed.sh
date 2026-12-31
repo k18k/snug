@@ -1,11 +1,10 @@
 #!/bin/sh
-# Creates the test accounts on the development homeserver (docker-compose.yml).
+# Creates the test accounts on both development homeservers (docker-compose.yml).
 # Safe to run again: an account that exists is left alone.
 # These passwords are for the local server only. Never use them anywhere else.
 set -eu
 
-SERVER="${SERVER:-http://localhost:8008}"
-TOKEN="${TOKEN:-dev-token}"
+TOKEN=dev-token
 
 register() {
     name="$1"
@@ -18,16 +17,18 @@ register() {
         -H 'Content-Type: application/json' \
         -d "{\"username\":\"$name\",\"password\":\"$password\",\"inhibit_login\":true,\"auth\":{\"type\":\"m.login.registration_token\",\"token\":\"$TOKEN\",\"session\":\"$session\"}}")
     case "$answer" in
-        *'"user_id"'*) echo "created  @$name:localhost" ;;
-        *M_USER_IN_USE*) echo "exists   @$name:localhost" ;;
-        *) echo "FAILED   @$name:localhost  $answer"; exit 1 ;;
+        *'"user_id"'*) echo "created  $name on $SERVER" ;;
+        *M_USER_IN_USE*) echo "exists   $name on $SERVER" ;;
+        *) echo "FAILED   $name on $SERVER  $answer"; exit 1 ;;
     esac
 }
 
 # The first account of a new server becomes its administrator.
-register admin admin
-register ala ala-dev-password
-register ola ola-dev-password
+for SERVER in http://localhost:8009 http://localhost:8008; do
+    register admin admin
+    register ala ala-dev-password
+    register ola ola-dev-password
+done
 
 # Rooms for the administrator, so that a new server has something to list.
 token=$(curl -s -X POST "$SERVER/_matrix/client/v3/login" -H 'Content-Type: application/json' \

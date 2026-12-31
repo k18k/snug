@@ -10,5 +10,7 @@ languages = ["en"]
 # One square image, at least 1024 pixels: every icon size is made from it.
 icon = "assets/icon.png"
 platforms = ["ios", "android"]
+# The browser comes back here after signing in.
+scheme = "io.github.k18k.snug"
 # Everything else in this folder ships with the app: asset("images/empty.png").
 assets = "assets"
