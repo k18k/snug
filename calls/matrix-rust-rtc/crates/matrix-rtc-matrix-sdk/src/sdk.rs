@@ -503,8 +503,9 @@ impl MatrixBackend for SdkMatrixBackend {
                 devices.iter().collect(),
                 &message_type,
                 raw,
-                // MSC4153: refuse to hand keys to unverified identities.
-                CollectStrategy::IdentityBasedStrategy,
+                // Snug: as with messages, which go to every device of the people in the room. Upstream leaves out
+                // those that nobody has confirmed (MSC4153), and they would hear nothing.
+                CollectStrategy::default(),
             )
             .await
             .map_err(command_error)?;
