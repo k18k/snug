@@ -18,7 +18,7 @@ use crate::{
     error::{Error, explain},
     media::Avatar,
     security::Security,
-    ui::{Field, FieldKind, Form, MainButton, Note, RADIUS, size, space},
+    ui::{Card, Entry, Field, FieldKind, Form, MainButton, Note, size, space},
     uiaa,
 };
 
@@ -91,85 +91,75 @@ pub fn Me(account: Account) -> impl IntoView {
             }
             Field { label: "Your name", value: name, kind: FieldKind::Name }
             MainButton { text: "Save the name", busy: busy, on_click: save }
-            Entry {
-                text: "Security and recovery key",
-                detail: "",
-                on_click: move || push("Security", move || ux! {
-                    Security { client: client.get() }
-                }),
-            }
-            Entry {
-                text: "Devices",
-                detail: "",
-                on_click: move || push("Devices", move || ux! { Devices { client: client.get() } }),
-            }
-            Entry {
-                text: "Notifications",
-                detail: "",
-                on_click: move || push("Notifications", move || ux! {
-                    Rules { client: client.get() }
-                }),
-            }
-            Entry {
-                text: "Ignored people",
-                detail: "",
-                on_click: move || push("Ignored people", move || ux! {
-                    Ignored { client: client.get() }
-                }),
-            }
-            Entry {
-                text: "Encryption keys as a file",
-                detail: "",
-                on_click: move || push("Encryption keys", move || ux! {
-                    Keys { client: client.get() }
-                }),
-            }
-            if by_password {
+            Card {
                 Entry {
-                    text: "Change the password",
+                    text: "Security and recovery key",
                     detail: "",
-                    on_click: move || push("Password", move || ux! {
-                        Password { client: client.get() }
+                    opens: true,
+                    on_click: move || push("Security", move || ux! {
+                        Security { client: client.get() }
                     }),
                 }
                 Entry {
-                    text: "Close the account",
+                    text: "Devices",
                     detail: "",
-                    on_click: move || push("Close the account", move || ux! {
-                        Close { client: client.get() }
+                    opens: true,
+                    on_click: move || push("Devices", move || ux! {
+                        Devices { client: client.get() }
                     }),
                 }
-            } else {
                 Entry {
-                    text: "Close the account",
+                    text: "Notifications",
                     detail: "",
-                    on_click: move || {
-                        manage(client.get(), AccountManagementActionData::AccountDeactivate)
-                    },
+                    opens: true,
+                    on_click: move || push("Notifications", move || ux! {
+                        Rules { client: client.get() }
+                    }),
+                }
+                Entry {
+                    text: "Ignored people",
+                    detail: "",
+                    opens: true,
+                    on_click: move || push("Ignored people", move || ux! {
+                        Ignored { client: client.get() }
+                    }),
+                }
+                Entry {
+                    text: "Encryption keys as a file",
+                    detail: "",
+                    opens: true,
+                    on_click: move || push("Encryption keys", move || ux! {
+                        Keys { client: client.get() }
+                    }),
+                }
+                if by_password {
+                    Entry {
+                        text: "Change the password",
+                        detail: "",
+                        opens: true,
+                        on_click: move || push("Password", move || ux! {
+                            Password { client: client.get() }
+                        }),
+                    }
+                    Entry {
+                        text: "Close the account",
+                        detail: "",
+                        opens: true,
+                        on_click: move || push("Close the account", move || ux! {
+                            Close { client: client.get() }
+                        }),
+                    }
+                } else {
+                    Entry {
+                        text: "Close the account",
+                        detail: "",
+                        opens: true,
+                        on_click: move || {
+                            manage(client.get(), AccountManagementActionData::AccountDeactivate)
+                        },
+                    }
                 }
             }
-        }
-    }
-}
-
-#[component]
-fn Entry(text: String, detail: String, on_click: Handler) -> impl IntoView {
-    let detail = Some(detail).filter(|detail| !detail.is_empty());
-    ux! {
-        Row {
-            padding: space::M,
-            corner_radius: RADIUS,
-            background: Color::Surface,
-            align: Align::Center,
-            on_click: move || on_click.run(),
-            View {
-                grow: 1,
-                Text { font_size: size::BODY, "{text}" }
-                if let Some(detail) = detail.clone() {
-                    Text { font_size: size::SMALL, color: Color::SecondaryText, "{detail}" }
-                }
-            }
-            Icon { path: icons::CHEVRON_RIGHT, size: 18, color: Color::SecondaryText }
         }
     }
 }
@@ -219,19 +209,25 @@ fn Devices(client: Client) -> impl IntoView {
                 Load::Loading => { Spinner { label: "Loading your devices" } }
                 Load::Failed(error) => { Note { text: error } }
                 Load::Ready(devices) => {
-                    for device in devices.clone() {
-                        Entry {
-                            text: device.name.clone(),
-                            detail: device.detail.clone(),
-                            on_click: {
-                                let device = device.clone();
-                                move || {
+                    Card {
+                        for device in devices.clone() {
+                            Entry {
+                                text: device.name.clone(),
+                                detail: device.detail.clone(),
+                                opens: true,
+                                on_click: {
                                     let device = device.clone();
-                                    push("Device", move || ux! {
-                                        OneDevice { client: client.get(), device: device.clone() }
-                                    });
-                                }
-                            },
+                                    move || {
+                                        let device = device.clone();
+                                        push("Device", move || ux! {
+                                            OneDevice {
+                                                client: client.get(),
+                                                device: device.clone(),
+                                            }
+                                        });
+                                    }
+                                },
+                            }
                         }
                     }
                 }

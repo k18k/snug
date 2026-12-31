@@ -29,7 +29,12 @@ use crate::{
 const REDIRECT: &str = "io.github.k18k.snug:/signed-in";
 /// The page of the app. The servers want its host to be the scheme above, backwards.
 const HOMEPAGE: &str = "https://k18k.github.io/snug/";
-const DEVICE: &str = "Snug";
+/// What the lists of devices of the user say.
+const DEVICE: &str = if cfg!(target_os = "ios") {
+    "Snug on iOS"
+} else {
+    "Snug on Android"
+};
 
 /// A server that has answered, and a client for it that is not signed in yet.
 #[derive(Clone)]
@@ -162,7 +167,7 @@ impl Server {
             vec![grant],
             Localized::new(homepage, []),
         );
-        app.client_name = Some(Localized::new(DEVICE.to_owned(), []));
+        app.client_name = Some(Localized::new("Snug".to_owned(), []));
 
         let oauth = self.client.oauth();
         let mut login = oauth.login(redirect, None, Some(Raw::new(&app)?.into()), None);

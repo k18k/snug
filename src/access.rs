@@ -140,7 +140,8 @@ pub fn Access(room: Room) -> impl IntoView {
                     (Reads::World, "Anybody, also without joining"),
                 ],
             }
-            Field { label: "Address, such as tea-club", value: address, kind: FieldKind::Name }
+            Title { text: "Address" }
+            Field { label: "Such as tea-club", value: address, kind: FieldKind::Name }
             Row {
                 align: Align::Center,
                 gap: space::M,

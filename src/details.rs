@@ -28,7 +28,7 @@ use crate::{
     room::{self, Focus},
     rooms,
     spaces::AddToSpace,
-    ui::{Field, FieldKind, Form, MainButton, Note, size, space},
+    ui::{Card, Entry, Field, FieldKind, Form, MainButton, Note, size, space},
     verification::Verify,
 };
 
@@ -198,22 +198,31 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                         "Not encrypted"
                     },
                 }
+                if rights.get().edit {
+                    Button { on_click: move || pick_photo(change_picture), "Change the picture" }
+                }
             }
-            if rights.get().edit {
-                Button { on_click: edit, "Change name and topic" }
-                Button { on_click: move || pick_photo(change_picture), "Change the picture" }
+            Card {
+                if rights.get().edit {
+                    Entry { text: "Change name and topic", detail: "", opens: true, on_click: edit }
+                }
+                if rights.get().access {
+                    Entry {
+                        text: "Who can join and read",
+                        detail: "",
+                        opens: true,
+                        on_click: access,
+                    }
+                }
+                Notify { room: room.get() }
             }
-            if rights.get().access { Button { on_click: access, "Who can join and read" } }
-            Notify { room: room.get() }
-            Row {
-                wrap: true,
-                gap: space::M,
-                Button { on_click: search, "Search" }
-                Button { on_click: threads, "Threads" }
-                Button { on_click: pinned, "Pinned messages" }
-                Button { on_click: files, "Files" }
-                Button { on_click: link, "Copy a link" }
-                Button { on_click: to_space, "Add to a space" }
+            Card {
+                Entry { text: "Search", detail: "", opens: true, on_click: search }
+                Entry { text: "Threads", detail: "", opens: true, on_click: threads }
+                Entry { text: "Pinned messages", detail: "", opens: true, on_click: pinned }
+                Entry { text: "Files", detail: "", opens: true, on_click: files }
+                Entry { text: "Add to a space", detail: "", opens: true, on_click: to_space }
+                Entry { text: "Copy a link", detail: "", opens: false, on_click: link }
             }
             match people.get() {
                 Load::Loading => { Spinner { label: "Loading the people" } }
@@ -247,8 +256,10 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
                     }
                 }
             }
-            Button { on_click: report, "Report the room" }
-            Button { on_click: leave, "Leave the room" }
+            Card {
+                Entry { text: "Report the room", detail: "", opens: false, on_click: report }
+                Entry { text: "Leave the room", detail: "", opens: false, on_click: leave }
+            }
         }
     }
 }
@@ -481,10 +492,10 @@ fn Notify(room: Room) -> impl IntoView {
     ux! {
         Row {
             menu: items,
-            padding_y: space::S,
+            padding_x: space::M,
+            padding_y: 12,
             gap: space::S,
             align: Align::Center,
-            Icon { path: icons::BELL, size: 20, color: Color::SecondaryText }
             Text { grow: 1, font_size: size::BODY, "Notify me" }
             Text {
                 font_size: size::BODY,

@@ -103,6 +103,43 @@ pub fn Form(children: Children) -> impl IntoView {
     }
 }
 
+/// Entries that belong together, on one ground.
+#[component]
+pub fn Card(children: Children) -> impl IntoView {
+    ux! {
+        View {
+            background: Color::Surface,
+            corner_radius: RADIUS,
+            padding_y: space::XS,
+            { children }
+        }
+    }
+}
+
+/// Something to open or to do, in a card.
+#[component]
+pub fn Entry(text: String, detail: String, opens: bool, on_click: Handler) -> impl IntoView {
+    let detail = Some(detail).filter(|detail| !detail.is_empty());
+    ux! {
+        Row {
+            padding_x: space::M,
+            padding_y: 12,
+            align: Align::Center,
+            on_click: move || on_click.run(),
+            View {
+                grow: 1,
+                Text { font_size: size::BODY, "{text}" }
+                if let Some(detail) = detail.clone() {
+                    Text { font_size: size::SMALL, color: Color::SecondaryText, "{detail}" }
+                }
+            }
+            if opens {
+                Icon { path: icons::CHEVRON_RIGHT, size: 18, color: Color::SecondaryText }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Note(text: String) -> impl IntoView {
     ux! { Text { font_size: size::BODY, color: Color::SecondaryText, "{text}" } }

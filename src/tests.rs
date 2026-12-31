@@ -278,7 +278,7 @@ fn signs_in_with_sso() {
     let page = phone.page();
     let back = browse(&page);
     assert!(phone.0.sign_in(&back), "{back}");
-    phone.see("No rooms yet");
+    phone.wait("the rooms", |app| app.click("Accounts"));
 }
 
 const PASSWORD: &str = "a-long-dev-password";
@@ -805,9 +805,7 @@ fn looks_after_a_room() {
             Some(matrix_sdk::ruma::room::JoinRule::Knock)
         )
     });
-    phone.wait("the way back", |app| {
-        app.buttons().contains(&"Leave the room".to_owned())
-    });
+    phone.see("Leave the room");
 
     // A third person asks, and is let in.
     let guest = Friend::new();
