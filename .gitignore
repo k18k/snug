@@ -1,1 +1,15 @@
 /target/
+
+# This repository is public. Keys belong on the push server or in the secrets of GitHub, never here.
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+*firebase-adminsdk*.json
+service-account*.json
+.env
+.env.*
+# Of the Firebase project: not secret by themselves, but whoever builds Snug has their own.
+google-services.json
+GoogleService-Info.plist

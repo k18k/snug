@@ -1,6 +1,6 @@
 # Notes for Uxide
 
-What Snug has to work around in Uxide 0.10, for fixing it upstream.
+What Snug has to work around in Uxide 0.10.1, for fixing it upstream.
 
 - **`data_dir()` works on the main thread only.**
 - **A `WebView` cannot run a script before the page begins**, only when it is complete. Snug tries every 50 ms

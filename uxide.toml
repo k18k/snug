@@ -39,10 +39,6 @@ permissions = [
     "android.permission.MODIFY_AUDIO_SETTINGS",
 ]
 
-[ios.build_settings]
-# Uxide 0.10.0 leaves the names of all functions in what Xcode puts on an iPhone: half of its size.
-UXIDE_NAMES = "-Wl,-S,-x"
-
 [ios.info]
 NSCameraUsageDescription = "Takes photos that you send, and shows you to others in a call."
 NSMicrophoneUsageDescription = "Lets others hear you in a call, and records voice messages."

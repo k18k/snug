@@ -10,8 +10,8 @@ idea of the app: a quiet place to talk, where only the people in the room can he
 - Write it "Snug": a capital S, never all capitals.
 - "Matrix" is only ever a description ("a Matrix client", "works with Matrix"), never part of the
   name. See the [Matrix.org trademark policy](https://matrix.org/legal/trademark-policy/).
-- If "Snug" is taken when the name is reserved in App Store Connect, the store name becomes
-  "Snug Chat". The name in the app and here stays "Snug".
+- In the App Store it is **Snug for Matrix**: "Snug" and "Snug Chat" were taken. The name under the icon,
+  in the app and here stays "Snug".
 
 ## Icon
 
