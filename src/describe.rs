@@ -41,6 +41,7 @@ pub fn content(who: &str, content: &TimelineItemContent) -> String {
                 MessageType::Audio(_) => "Sound".into(),
                 MessageType::File(file) => file.filename().to_owned(),
                 MessageType::Location(_) => "Place".into(),
+                MessageType::Emote(_) => format!("* {who} {}", message.body()),
                 _ => message.body().to_owned(),
             },
             MsgLikeKind::Sticker(sticker) => sticker.content().body.clone(),

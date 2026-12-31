@@ -1,6 +1,12 @@
 //! One message with everything on it, or one line for anything else that happened.
 
-use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::{
+    OwnedEventId,
+    events::room::{
+        MediaSource,
+        message::{FormattedBody, ImageMessageEventContent, MessageFormat, MessageType},
+    },
+};
 use matrix_sdk_ui::timeline::{
     EventSendState, EventTimelineItem, InReplyToDetails, MsgLikeContent, MsgLikeKind, Profile,
     SendTarget, TimelineDetails, TimelineItemContent,
@@ -8,17 +14,18 @@ use matrix_sdk_ui::timeline::{
 use uxide::prelude::*;
 
 use crate::{
-    composer::Draft,
+    action::run,
     describe,
-    error::explain,
     media::{Avatar, Picture, share_media},
-    room::Chat,
+    menu::actions,
+    poll::Poll,
+    rich::RichText,
+    room::{self, Chat, Focus},
+    sound::{Film, PLAY, Sound},
     ui::{Fixed, INK, LIME, OWN, RADIUS, SOFT, size, space},
 };
 
 const PICTURE: f64 = 32.0;
-/// What the menu of a message offers as a quick reaction.
-const REACTIONS: [&str; 3] = ["👍", "❤️", "😂"];
 
 /// A line in the middle that nobody has written.
 #[component]
@@ -52,6 +59,7 @@ pub fn Message(chat: Chat, event: EventTimelineItem, begins_group: bool) -> impl
     );
     let content = event.content().as_msglike().cloned();
     let name = signal(who.clone());
+    let busy = chat.busy;
     let menu = actions(&chat, &event, &who);
     let widest = window_size().width * 0.78;
     let reactions = stored(
@@ -65,6 +73,12 @@ pub fn Message(chat: Chat, event: EventTimelineItem, begins_group: bool) -> impl
             })
             .collect::<Vec<_>>(),
     );
+    let thread = content.as_ref().and_then(|content| {
+        let replies = content.thread_summary.as_ref()?.num_replies;
+        let root = event.event_id()?.to_owned();
+        (chat.focus == Focus::Live && replies > 0).then_some((root, replies))
+    });
+    let place = (event.event_id().map(ToOwned::to_owned), own, who.clone());
     let id = stored((chat, event.identifier()));
 
     ux! {
@@ -111,7 +125,11 @@ pub fn Message(chat: Chat, event: EventTimelineItem, begins_group: bool) -> impl
                             if let Some(reply) = content.0.in_reply_to.clone().map(Fixed) {
                                 Quote { chat: id.get().0, reply: reply.0 }
                             }
-                            Content { client: client.get(), kind: content.0.kind.clone() }
+                            Content {
+                                chat: id.get().0,
+                                kind: Fixed(content.0.kind.clone()),
+                                place: place.clone(),
+                            }
                         }
                         Text {
                             font_size: size::SMALL,
@@ -130,23 +148,35 @@ pub fn Message(chat: Chat, event: EventTimelineItem, begins_group: bool) -> impl
                                     reaction: reaction.clone(),
                                     on_click: move || {
                                         let ((chat, id), key) = (id.get(), reaction.key.clone());
-                                        act(async move {
-                                            chat.timeline.toggle_reaction(&id, &key).await.map(drop)
+                                        run(busy, "That did not work", async move {
+                                            chat.timeline.toggle_reaction(&id, &key).await?;
+                                            Ok(())
                                         });
                                     },
                                 }
                             }
                         }
                     }
+                    if let Some((root, replies)) = thread.clone() {
+                        Button {
+                            on_click: move || {
+                                let (chat, _) = id.get();
+                                let room = chat.timeline.room();
+                                room::show(&chat.account, room, Focus::Thread(root.clone()));
+                            },
+                            text: match replies {
+                                1 => "1 reply in the thread".to_owned(),
+                                _ => format!("{replies} replies in the thread"),
+                            },
+                        }
+                    }
                     if failed {
                         Button {
                             on_click: move || {
                                 let (chat, id) = id.get();
-                                act(async move {
-                                    chat.timeline
-                                        .retry_send(&id, SendTarget::Event)
-                                        .await
-                                        .map(drop)
+                                run(busy, "Not sent", async move {
+                                    chat.timeline.retry_send(&id, SendTarget::Event).await?;
+                                    Ok(())
                                 });
                             },
                             "Not sent. Try again"
@@ -156,15 +186,6 @@ pub fn Message(chat: Chat, event: EventTimelineItem, begins_group: bool) -> impl
             }
         }
     }
-}
-
-/// Does something with a message, and says so if it did not work.
-fn act(work: impl Future<Output = Result<(), matrix_sdk_ui::timeline::Error>> + 'static) {
-    spawn(async move {
-        if let Err(error) = work.await {
-            alert("That did not work", &explain(&error.into()));
-        }
-    });
 }
 
 /// The time, and whether others have it.
@@ -201,66 +222,6 @@ fn footer(event: &EventTimelineItem) -> String {
     parts.join(" · ")
 }
 
-fn actions(
-    chat: &Chat,
-    event: &EventTimelineItem,
-    who: &str,
-) -> impl Fn() -> Vec<MenuItem> + 'static {
-    let (chat, event, who) = (chat.clone(), event.clone(), who.to_owned());
-    move || {
-        let content = event.content();
-        if content.is_redacted() {
-            return Vec::new();
-        }
-        let id = event.identifier();
-        let mut items = Vec::new();
-        if let Some(event_id) = event.event_id().filter(|_| event.can_be_replied_to()) {
-            let reply = Draft::Reply {
-                event_id: event_id.to_owned(),
-                who: who.clone(),
-                text: describe::content(&who, content),
-            };
-            let draft = chat.draft;
-            items.push(MenuItem::new("Reply", move || draft.set(reply.clone())));
-        }
-        for key in REACTIONS {
-            let (chat, id) = (chat.clone(), id.clone());
-            items.push(MenuItem::new(key, move || {
-                let (chat, id) = (chat.clone(), id.clone());
-                act(async move { chat.timeline.toggle_reaction(&id, key).await.map(drop) });
-            }));
-        }
-        if let Some(message) = content.as_message() {
-            let text = message.body().to_owned();
-            if event.is_editable() {
-                let edit = Draft::Edit {
-                    id: id.clone(),
-                    text: text.clone(),
-                };
-                let draft = chat.draft;
-                items.push(MenuItem::new("Edit", move || draft.set(edit.clone())));
-            }
-            items.push(MenuItem::new("Copy", move || copy_to_clipboard(&text)));
-        }
-        if event.is_own() {
-            let (chat, id) = (chat.clone(), id.clone());
-            let delete = move || {
-                let (chat, id) = (chat.clone(), id.clone());
-                confirm(
-                    "Delete the message?",
-                    "It disappears for everybody in the room.",
-                    move || {
-                        let (chat, id) = (chat.clone(), id.clone());
-                        act(async move { chat.timeline.redact(&id, None).await });
-                    },
-                );
-            };
-            items.push(MenuItem::new("Delete", delete).destructive());
-        }
-        items
-    }
-}
-
 /// The message that this one answers.
 #[component]
 fn Quote(chat: Chat, reply: InReplyToDetails) -> impl IntoView {
@@ -292,30 +253,128 @@ fn Quote(chat: Chat, reply: InReplyToDetails) -> impl IntoView {
 }
 
 #[component]
-fn Content(client: matrix_sdk::Client, kind: MsgLikeKind) -> impl IntoView {
+fn Content(
+    chat: Chat,
+    kind: Fixed<MsgLikeKind>,
+    place: (Option<OwnedEventId>, bool, String),
+) -> impl IntoView {
+    let (id, own, who) = place;
+    let kind = kind.0;
     let text = describe::content(
-        "",
+        &who,
         &TimelineItemContent::MsgLike(MsgLikeContent::redacted().with_kind(kind.clone())),
     );
-    let message = if let MsgLikeKind::Message(message) = &kind {
-        Some(message.msgtype().clone())
-    } else {
-        None
-    };
+    let client = chat.account.client.clone();
     ux! {
-        match Fixed(message.clone()) {
-            Fixed(Some(MessageType::Image(image))) => {
-                Picture {
-                    client: client.clone(),
-                    source: image.source.clone(),
-                    name: image.filename().to_owned(),
-                    info: image.info.clone(),
-                }
-                if let Some(caption) = image.caption().map(str::to_owned) {
-                    Text { font_size: size::BODY, "{caption}" }
+        match Fixed(kind.clone()) {
+            Fixed(MsgLikeKind::Message(message)) => {
+                Said {
+                    chat: chat.clone(),
+                    message: Fixed(message.msgtype().clone()),
+                    text: text.clone(),
                 }
             }
-            Fixed(Some(MessageType::File(file))) => {
+            Fixed(MsgLikeKind::Poll(state)) => {
+                Poll { chat: chat.clone(), state: Fixed(state), id: id.clone(), own: own }
+            }
+            Fixed(MsgLikeKind::Sticker(sticker)) => {
+                Picture {
+                    client: client.clone(),
+                    source: MediaSource::from(sticker.content().source.clone()),
+                    name: text.clone(),
+                    info: Some(Box::new(sticker.content().info.clone())),
+                }
+            }
+            Fixed(_) => { Text { font_size: size::BODY, color: Color::SecondaryText, "{text}" } }
+        }
+    }
+}
+
+/// What somebody has written or attached.
+#[component]
+fn Said(chat: Chat, message: Fixed<MessageType>, text: String) -> impl IntoView {
+    let client = chat.account.client.clone();
+    let mime = |mime: Option<String>, other: &str| mime.unwrap_or_else(|| other.to_owned());
+    ux! {
+        match Fixed(message.0.clone()) {
+            Fixed(MessageType::Text(said)) => {
+                RichText {
+                    chat: chat.clone(),
+                    body: said.body.clone(),
+                    html: html(&said.formatted),
+                }
+            }
+            Fixed(MessageType::Notice(said)) => {
+                RichText {
+                    chat: chat.clone(),
+                    body: said.body.clone(),
+                    html: html(&said.formatted),
+                }
+            }
+            Fixed(MessageType::Image(image)) => { Photo { chat: chat.clone(), image: image } }
+            Fixed(MessageType::Audio(audio)) => {
+                Sound {
+                    client: client.clone(),
+                    source: audio.source.clone(),
+                    mime: mime(
+                        audio.info.as_ref().and_then(|info| info.mimetype.clone()),
+                        "audio/mp4",
+                    ),
+                    name: if audio.voice.is_some() {
+                        "Voice message".to_owned()
+                    } else {
+                        audio.filename().to_owned()
+                    },
+                }
+            }
+            Fixed(MessageType::Video(video)) => {
+                Row {
+                    gap: space::S,
+                    align: Align::Center,
+                    on_click: {
+                        let (client, source) = (client.clone(), video.source.clone());
+                        let mime = mime(
+                            video.info.as_ref().and_then(|info| info.mimetype.clone()),
+                            "video/mp4",
+                        );
+                        move || {
+                            let (client, source, mime) =
+                                (client.clone(), source.clone(), mime.clone());
+                            push("Video", move || ux! {
+                                Film {
+                                    client: client.clone(),
+                                    source: source.clone(),
+                                    mime: mime.clone(),
+                                }
+                            });
+                        }
+                    },
+                    Icon { path: PLAY }
+                    Text {
+                        font_size: size::BODY,
+                        weight: Weight::Medium,
+                        max_lines: 2,
+                        text: video.filename().to_owned(),
+                    }
+                }
+            }
+            Fixed(MessageType::Location(place)) => {
+                Row {
+                    gap: space::S,
+                    align: Align::Center,
+                    on_click: {
+                        let place = place.geo_uri.clone();
+                        move || open_map(&place)
+                    },
+                    Icon { path: PLACE }
+                    Text {
+                        font_size: size::BODY,
+                        weight: Weight::Medium,
+                        "Show the place on a map"
+                    }
+                }
+            }
+            Fixed(MessageType::File(file)) => {
                 Row {
                     gap: space::S,
                     align: Align::Center,
@@ -324,22 +383,62 @@ fn Content(client: matrix_sdk::Client, kind: MsgLikeKind) -> impl IntoView {
                         move || {
                             let (client, file) = (client.clone(), file.clone());
                             spawn(async move {
-                                let mime =
-                                    file.info.as_ref().and_then(|info| info.mimetype.clone());
+                                let info = file.info.as_ref();
+                                let mime = info.and_then(|info| info.mimetype.clone());
                                 let mime =
                                     mime.unwrap_or_else(|| "application/octet-stream".into());
                                 share_media(&client, file.source.clone(), file.filename(), &mime)
                                     .await;
-                            })
+                            });
                         }
                     },
                     Icon { path: icons::FILE }
                     Text { font_size: size::BODY, weight: Weight::Medium, max_lines: 2, "{text}" }
                 }
             }
-            Fixed(Some(_)) => { Text { font_size: size::BODY, selectable: false, "{text}" } }
-            Fixed(None) => { Text { font_size: size::BODY, color: Color::SecondaryText, "{text}" } }
+            Fixed(_) => { Text { font_size: size::BODY, "{text}" } }
         }
+    }
+}
+
+#[component]
+fn Photo(chat: Chat, image: ImageMessageEventContent) -> impl IntoView {
+    let caption = image.caption().map(|caption| {
+        let html = image
+            .formatted_caption()
+            .map(|caption| caption.body.clone());
+        (caption.to_owned(), html)
+    });
+    let shown = stored(chat.clone());
+    ux! {
+        Picture {
+            client: chat.account.client.clone(),
+            source: image.source.clone(),
+            name: image.filename().to_owned(),
+            info: image.info.clone(),
+        }
+        if let Some((body, html)) = caption.clone() {
+            RichText { chat: shown.get(), body: body, html: html }
+        }
+    }
+}
+
+const PLACE: &str =
+    "M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12Z M12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z";
+
+fn html(formatted: &Option<FormattedBody>) -> Option<String> {
+    let formatted = formatted.as_ref()?;
+    (formatted.format == MessageFormat::Html).then(|| formatted.body.clone())
+}
+
+/// Opens a `geo:` address in the browser, which every phone has.
+fn open_map(place: &str) {
+    let place = place.trim_start_matches("geo:");
+    let mut parts = place.split([',', ';', '?']);
+    if let (Some(latitude), Some(longitude)) = (parts.next(), parts.next()) {
+        open_url(&format!(
+            "https://www.openstreetmap.org/?mlat={latitude}&mlon={longitude}#map=16/{latitude}/{longitude}"
+        ));
     }
 }
 

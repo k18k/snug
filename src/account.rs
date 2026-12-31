@@ -3,13 +3,14 @@
 use std::{path::PathBuf, sync::Arc};
 
 use matrix_sdk::{
-    AuthSession, Client, ClientBuilder, SqliteStoreConfig,
+    AuthSession, Client, ClientBuilder, SqliteStoreConfig, ThreadingSupport,
     authentication::{matrix::MatrixSession, oauth::OAuthSession},
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     executor::{AbortOnDrop, JoinHandleExt, spawn},
     reqwest::Url,
     ruma::{OwnedUserId, TransactionId, api::FeatureFlag},
+    search_index::SearchIndexStoreKind,
     sliding_sync::Version,
 };
 use matrix_sdk_ui::sync_service::SyncService;
@@ -58,9 +59,17 @@ impl Store {
     /// A client that keeps its data here. It still needs a homeserver.
     pub fn client(&self) -> Result<ClientBuilder, Error> {
         let config = SqliteStoreConfig::new(Self::root()?.join(&self.folder)).key(Some(&self.key));
+        let words = SearchIndexStoreKind::EncryptedDirectory(
+            Self::root()?.join(&self.folder).join("words"),
+            self.key.iter().map(|byte| format!("{byte:02x}")).collect(),
+        );
         Ok(Client::builder()
+            .search_index_store(words)
             .sqlite_store_with_config_and_cache_path(config, None::<PathBuf>)
             .handle_refresh_tokens()
+            .with_threading_support(ThreadingSupport::Enabled {
+                with_subscriptions: false,
+            })
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: true,
                 auto_enable_backups: true,

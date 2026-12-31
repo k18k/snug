@@ -17,9 +17,11 @@ use crate::{
     account::Account,
     action::run,
     error::{Error, explain},
+    look_back::{Search, Threads},
     media::Avatar,
     people::{Address, Finder, Line, Scope},
-    room, rooms,
+    room::{self, Focus},
+    rooms,
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
     verification::Verify,
 };
@@ -98,6 +100,22 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
         )
     };
 
+    let search = move || {
+        push("Search", move || {
+            ux! {
+                Search { account: account.get(), room: Some(room.get()) }
+            }
+        })
+    };
+    let threads = move || {
+        push("Threads", move || {
+            ux! {
+                Threads { account: account.get(), room: room.get() }
+            }
+        })
+    };
+    let pinned = move || room::show(&account.get(), &room.get(), Focus::Pinned);
+
     ux! {
         Form {
             View {
@@ -124,6 +142,13 @@ pub fn Details(account: Account, room: Room) -> impl IntoView {
             }
             if rights.get().edit { Button { on_click: edit, "Change name and topic" } }
             Notify { room: room.get() }
+            Row {
+                wrap: true,
+                gap: space::M,
+                Button { on_click: search, "Search" }
+                Button { on_click: threads, "Threads" }
+                Button { on_click: pinned, "Pinned messages" }
+            }
             match people.get() {
                 Load::Loading => { Spinner { label: "Loading the people" } }
                 Load::Failed(error) => { Note { text: error } }

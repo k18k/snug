@@ -364,8 +364,11 @@ impl Friend {
             let secret = |said: &TimelineEvent| {
                 said.encryption_info().is_some() || said.raw().json().get().contains("m.reaction")
             };
-            said.inspect(|said| assert!(secret(said), "it was not encrypted"))
-                .is_some()
+            said.inspect(|said| {
+                let event = said.raw().json().get();
+                assert!(secret(said), "it was not encrypted: {event}")
+            })
+            .is_some()
         });
     }
 }
@@ -733,5 +736,102 @@ fn a_call_gets_what_it_needs_of_the_room() {
         let close = r#"{"api":"fromWidget","widgetId":"","requestId":"1","action":"io.element.close","data":{}}"#;
         assert!(phone.0.web_message(close));
         phone.see("A call is going on");
+    });
+}
+
+#[test]
+fn formats_mentions_threads_and_pins() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        // The list of members comes with the first look at the room.
+        phone.wait("the suggestion", |app| {
+            app.type_text("Message", "") && app.type_text("Message", "**Tea**, @friend-") && {
+                app.advance(100);
+                app.labels()
+                    .iter()
+                    .any(|label| label.starts_with("Mention friend-"))
+            }
+        });
+        let labels = phone.0.labels();
+        let mention = labels
+            .iter()
+            .find(|label| label.starts_with("Mention "))
+            .unwrap();
+        assert!(phone.0.tap(mention));
+        assert!(phone.0.click("Send"));
+        friend.hears(&room, &phone, "<strong>Tea</strong>");
+        friend.hears(&room, &phone, "https://matrix.to/#/@friend-");
+        friend.hears(&room, &phone, "m.mentions");
+        phone.wait("the message to be sent", |app| {
+            !app.texts().contains(&"sending".to_owned())
+        });
+
+        assert!(phone.0.choose("Pin"));
+        phone.wait("the pin", |_| {
+            room.pinned_event_ids()
+                .is_some_and(|pinned| pinned.len() == 1)
+        });
+
+        assert!(phone.0.choose("Reply in a thread"));
+        phone.wait("the field", |app| app.type_text("Message", "With milk"));
+        assert!(phone.0.click("Send"));
+        friend.hears(&room, &phone, "m.thread");
+        assert!(phone.0.back());
+        phone.wait("the way to the thread", |app| {
+            app.buttons().contains(&"1 reply in the thread".to_owned())
+        });
+
+        assert!(phone.0.click("About this room"));
+        phone.wait("the button", |app| app.click("Pinned messages"));
+        phone.see("Tea");
+    });
+}
+
+#[test]
+fn a_poll_with_a_vote() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        assert!(phone.0.choose("Poll"));
+        assert!(phone.0.type_text("Question", "Tea or milk?"));
+        assert!(phone.0.type_text("Answer 1", "Tea"));
+        assert!(phone.0.type_text("Answer 2", "Milk"));
+        assert!(phone.0.tap("Ask"));
+        phone.see("Tea or milk?");
+        friend.hears(&room, &phone, "Tea or milk?");
+        phone.wait("the poll to be sent", |app| {
+            !app.texts().contains(&"sending".to_owned())
+        });
+        assert!(phone.0.tap("Tea"));
+        phone.see("1 votes");
+        // The rights of the room name this kind of event too, so look for its content.
+        friend.hears(&room, &phone, "poll.response\":{\"answers");
+        phone.wait("the end", |app| app.click("End the poll"));
+        assert!(phone.0.answer_dialog(true));
+        phone.see("Ended");
+    });
+}
+
+#[test]
+fn finds_an_encrypted_message() {
+    on_a_phone(|| {
+        let (phone, friend, room) = chatting();
+        friend.say(&room, "The key is under the flowerpot");
+        phone.see("flowerpot");
+        assert!(phone.0.click("About this room"));
+        phone.wait("the button", |app| app.click("Search"));
+        phone.wait("the hit", |app| {
+            app.type_text("Search messages", "")
+                && app.type_text("Search messages", "flowerpot")
+                && {
+                    app.advance(500);
+                    std::thread::sleep(Duration::from_millis(200));
+                    app.advance(100);
+                    app.texts()
+                        .iter()
+                        .any(|text| text.contains("under the flowerpot"))
+                }
+        });
+        assert!(phone.0.tap("The key is under the flowerpot"));
+        phone.see("The key is under the flowerpot");
     });
 }

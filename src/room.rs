@@ -6,13 +6,14 @@ use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{
-        OwnedRoomId, UserId, api::client::receipt::create_receipt::v3::ReceiptType,
-        events::TimelineEventType,
+        OwnedEventId, OwnedRoomId, UserId,
+        api::client::receipt::create_receipt::v3::ReceiptType,
+        events::{StateEventType, TimelineEventType},
     },
 };
 use matrix_sdk_ui::timeline::{
-    RoomExt, Timeline, TimelineItem, TimelineItemKind, TimelineReadReceiptTracking,
-    VirtualTimelineItem, default_event_filter,
+    RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem, TimelineItemKind,
+    TimelineReadReceiptTracking, VirtualTimelineItem, default_event_filter,
 };
 use uxide::prelude::*;
 
@@ -46,11 +47,59 @@ impl PartialEq for Item {
     }
 }
 
+/// Which messages of a room are on the screen.
+#[derive(Clone, PartialEq)]
+pub enum Focus {
+    /// The newest, without what is said in threads.
+    Live,
+    Thread(OwnedEventId),
+    /// One message and what was said around it.
+    Event(OwnedEventId),
+    Pinned,
+}
+
+impl Focus {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Live => "",
+            Self::Thread(_) => "Thread",
+            Self::Event(_) => "Message",
+            Self::Pinned => "Pinned messages",
+        }
+    }
+}
+
+impl From<Focus> for TimelineFocus {
+    fn from(focus: Focus) -> Self {
+        match focus {
+            Focus::Live => Self::Live {
+                hide_threaded_events: true,
+            },
+            Focus::Thread(thread_id) => Self::Thread { thread_id },
+            Focus::Event(target) => Self::Event {
+                target,
+                num_context_events: PAGE,
+                thread_mode: TimelineEventFocusThreadMode::Automatic {
+                    hide_threaded_events: false,
+                },
+            },
+            Focus::Pinned => Self::PinnedEvents,
+        }
+    }
+}
+
 /// What everything in a conversation needs.
 #[derive(Clone)]
 pub struct Chat {
+    pub account: Account,
     pub timeline: Arc<Timeline>,
+    pub focus: Focus,
     pub draft: Signal<Draft>,
+    /// For `action::run`. A message is built again with every change, so it cannot have its own.
+    pub busy: Signal<bool>,
+    /// Whether the user may delete the messages of others, and pin.
+    pub may_redact: bool,
+    pub may_pin: bool,
 }
 
 impl PartialEq for Chat {
@@ -77,6 +126,16 @@ pub async fn direct(client: &Client, user: &UserId) -> Result<Room, Error> {
 
 pub fn open(account: &Account, room: &Room) {
     go(page(&account.user_id, room));
+}
+
+/// Another view of a room, on top of the conversation.
+pub fn show(account: &Account, room: &Room, focus: Focus) {
+    let (account, room) = (account.clone(), room.clone());
+    push(focus.title(), move || {
+        ux! {
+            Conversation { account: account.clone(), room: room.clone(), focus: focus.clone() }
+        }
+    });
 }
 
 /// Shows the room of an address, in the account that it belongs to.
@@ -133,7 +192,9 @@ fn RoomScreen(account: Account, room: Room) -> impl IntoView {
         if invited.get() {
             Invitation { room: room.get() }
         } else {
-            Conversation { account: account.get(), room: room.get() }
+            About { account: account.get(), room: room.get() }
+            Calls { room: room.get() }
+            Conversation { account: account.get(), room: room.get(), focus: Focus::Live }
         }
     }
 }
@@ -207,8 +268,8 @@ fn Invitation(room: Room) -> impl IntoView {
 }
 
 #[component]
-fn Conversation(account: Account, room: Room) -> impl IntoView {
-    let about = stored((account.clone(), room.clone()));
+fn About(account: Account, room: Room) -> impl IntoView {
+    let about = stored((account, room));
     header_action(icons::INFO, "About this room", move || {
         hide_keyboard();
         push("About this room", move || {
@@ -216,12 +277,17 @@ fn Conversation(account: Account, room: Room) -> impl IntoView {
             ux! { Details { account: account, room: room } }
         })
     });
+    ux! {}
+}
+
+#[component]
+fn Conversation(account: Account, room: Room, focus: Focus) -> impl IntoView {
     let chat = signal(Load::<Chat>::Loading);
     let items = Rows::<Item>::new();
     let draft = signal(Draft::default());
-    let calls = stored(room.clone());
+    let busy = signal(false);
     spawn(async move {
-        if let Err(error) = follow(account, room, chat, items, draft).await {
+        if let Err(error) = follow(account, room, focus, chat, items, (draft, busy)).await {
             chat.set(Load::Failed(explain(&error)));
         }
     });
@@ -229,7 +295,6 @@ fn Conversation(account: Account, room: Room) -> impl IntoView {
         View {
             grow: 1,
             background: Color::Background,
-            Calls { room: calls.get() }
             match chat.get() {
                 Load::Loading => { Waiting {} }
                 Load::Failed(error) => {
@@ -258,9 +323,10 @@ fn is_news(event: TimelineEventType) -> bool {
 async fn follow(
     account: Account,
     room: Room,
+    focus: Focus,
     chat: Signal<Load<Chat>>,
     items: Rows<Item>,
-    draft: Signal<Draft>,
+    (draft, busy): (Signal<Draft>, Signal<bool>),
 ) -> Result<(), Error> {
     // Sliding sync sends more of the rooms that are open.
     account
@@ -270,6 +336,7 @@ async fn follow(
         .await;
     let timeline = room
         .timeline_builder()
+        .with_focus(focus.clone().into())
         .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
         .event_filter(|event, rules| {
             default_event_filter(event, rules) && is_news(event.event_type())
@@ -279,9 +346,16 @@ async fn follow(
     let timeline = Arc::new(timeline);
     let (first, mut changes) = timeline.subscribe().await;
     items.update(|items| *items = first.into_iter().map(Item).collect());
+    let me = room.own_user_id();
+    let rights = room.power_levels_or_default().await;
     chat.set(Load::Ready(Chat {
+        account,
         timeline: timeline.clone(),
+        focus,
         draft,
+        busy,
+        may_redact: rights.user_can_redact_event_of_other(me),
+        may_pin: rights.user_can_send_state(me, StateEventType::RoomPinnedEvents),
     }));
     spawn({
         let timeline = timeline.clone();
@@ -322,9 +396,10 @@ fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
     older();
 
     // Whoever sees the newest message has read it.
+    let writes_here = matches!(chat.focus, Focus::Live | Focus::Thread(_));
     let newest = memo(move || items.with(|items| items.back().cloned()));
     effect(move || {
-        if app_active() && newest.get().is_some() {
+        if writes_here && app_active() && newest.get().is_some() {
             notifications::seen(timeline.get().room());
             spawn(async move {
                 // It is sent again with the next message.
@@ -406,7 +481,7 @@ fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
                 Text { font_size: size::SMALL, color: Color::SecondaryText, "{typing}" }
             }
         }
-        Composer { chat: chat }
+        if writes_here { Composer { chat: chat.clone() } }
     }
 }
 

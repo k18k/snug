@@ -46,5 +46,6 @@ permissions = [
 
 [ios.info]
 NSCameraUsageDescription = "Takes photos that you send, and shows you to others in a call."
-NSMicrophoneUsageDescription = "Lets others hear you in a call."
+NSMicrophoneUsageDescription = "Lets others hear you in a call, and records voice messages."
+NSLocationWhenInUseUsageDescription = "Sends the place where you are, when you choose that in a conversation."
 NSLocalNetworkUsageDescription = "Connects to a Matrix server in your own network."
