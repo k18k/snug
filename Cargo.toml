@@ -23,10 +23,9 @@ lto = "fat"
 codegen-units = 1
 
 # While developing too, the code of the SDK is most of the app, and unoptimized it is three times as
-# much: a build for a phone was 177 MB and is 51 MB with this, in the same time. A panic still says its
-# file and line; only the names of functions in a backtrace are gone.
+# much. A panic still says its file and line; only the names of functions in a backtrace are gone.
+# The app itself stays unoptimized: with `opt-level = 1` a change takes ten seconds and not one.
 [profile.dev]
-opt-level = 1
 debug = false
 strip = "symbols"
 
