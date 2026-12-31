@@ -5,10 +5,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
+    encryption::{
+        EncryptionSettings,
+        verification::{SasState, Verification, VerificationRequestState},
+    },
     room::MessagesOptions,
     ruma::{
         OwnedEventId, TransactionId, UserId,
@@ -133,16 +138,16 @@ fn several_accounts_and_signing_out() {
         assert!(phone.0.click("Accounts"));
         phone.see("@admin:localhost");
         assert!(phone.0.click("Add an account"));
-        phone.password("ala", "ala-dev-password");
+        let other = Friend::new();
+        let id = other.client.user_id().unwrap().to_string();
+        phone.password(&other.name, PASSWORD);
         phone.see("No rooms yet");
         assert!(phone.0.click("Accounts"));
-        phone.see("@ala:localhost");
+        phone.see(&id);
         phone.see("@admin:localhost");
-        assert!(phone.0.click("Sign out @ala:localhost"));
+        assert!(phone.0.click(&format!("Sign out {id}")));
         assert!(phone.0.answer_dialog(true));
-        phone.wait("one account less", |app| {
-            !app.texts().contains(&"@ala:localhost".to_owned())
-        });
+        phone.wait("one account less", |app| !app.texts().contains(&id));
         phone.wait("the rooms of the other", |app| {
             app.swipe_away_sheet();
             app.texts().contains(&"General".to_owned())
@@ -307,7 +312,15 @@ impl Friend {
     /// Makes a new account.
     fn new() -> Self {
         TOKIO.block_on(async {
-            let client = Client::new(PASSWORD_SERVER.parse().unwrap()).await.unwrap();
+            let keys = EncryptionSettings {
+                auto_enable_cross_signing: true,
+                auto_enable_backups: true,
+                ..Default::default()
+            };
+            let client = Client::builder()
+                .homeserver_url(PASSWORD_SERVER)
+                .with_encryption_settings(keys);
+            let client = client.build().await.unwrap();
             let name = format!("friend-{}", TransactionId::new());
             let mut request = register::v3::Request::new();
             request.username = Some(name.clone());
@@ -506,5 +519,133 @@ fn sends_a_picture() {
                 .any(|image| image.starts_with("file://"))
         });
         friend.hears(&room, &phone, "\"w\":1024");
+    });
+}
+
+/// Somebody whose other device has a chat from before Snug, and Snug beside it, not confirmed yet.
+fn second_device() -> (Phone, Friend, Friend) {
+    let (me, friend) = (Friend::new(), Friend::new());
+    let room = me.chat(friend.client.user_id().unwrap());
+    me.say(&room, "From before");
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("Is this you?");
+    (phone, me, friend)
+}
+
+#[test]
+fn makes_a_recovery_key() {
+    on_a_phone(|| {
+        let phone = Phone::new();
+        phone.find_server(PASSWORD_SERVER);
+        phone.wait("the way to an account", |app| {
+            app.click("Create an account")
+        });
+        let name = format!("test-{}", TransactionId::new());
+        assert!(phone.0.type_text("New user name", &name));
+        assert!(phone.0.type_text("New password", PASSWORD));
+        assert!(
+            phone
+                .0
+                .type_text("Invitation code of the server", "dev-token")
+        );
+        assert!(phone.0.tap("Create the account"));
+        phone.see("Keep your messages");
+        assert!(phone.0.tap("Keep your messages"));
+        phone.wait("the button", |app| app.tap("Make a recovery key"));
+        phone.see("This is shown only once");
+        assert!(phone.0.tap("Copy"));
+        assert!(phone.0.clipboard().is_some_and(|key| key.len() > 40));
+        assert!(phone.0.click("I have saved it"));
+        phone.see("This device is confirmed");
+        assert!(phone.0.back());
+        phone.wait("no banner", |app| {
+            !app.texts().contains(&"Keep your messages".to_owned())
+        });
+    });
+}
+
+#[test]
+fn the_recovery_key_opens_old_messages() {
+    on_a_phone(|| {
+        let (phone, me, _) = second_device();
+        let recovery = me.client.encryption().recovery();
+        let key = TOKIO.block_on(async {
+            recovery
+                .enable()
+                .wait_for_backups_to_upload()
+                .await
+                .unwrap()
+        });
+        assert!(phone.0.tap("Is this you?"));
+        phone.wait("the way with a key", |app| {
+            app.tap("Enter the recovery key")
+        });
+        assert!(phone.0.type_text("Recovery key", &key));
+        assert!(phone.0.tap("Continue"));
+        phone.see("This device is confirmed");
+        assert!(phone.0.back());
+        assert!(phone.0.select_row(0));
+        phone.wait("the message itself", |app| {
+            app.texts().contains(&"From before".to_owned())
+        });
+    });
+}
+
+#[test]
+fn two_devices_compare_emojis() {
+    on_a_phone(|| {
+        let (phone, me, _) = second_device();
+        let client = me.client.clone();
+        // The other device accepts, and says that the emojis are the same.
+        let other = TOKIO.spawn(async move {
+            let request = Box::pin(crate::verification::requests(&client))
+                .next()
+                .await
+                .unwrap();
+            request.accept().await.unwrap();
+            let mut changes = request.changes();
+            let sas = loop {
+                if let VerificationRequestState::Transitioned {
+                    verification: Verification::SasV1(sas),
+                } = changes.next().await.unwrap()
+                {
+                    break sas;
+                }
+            };
+            sas.accept().await.unwrap();
+            let mut changes = sas.changes();
+            while let Some(state) = changes.next().await {
+                match state {
+                    SasState::KeysExchanged { .. } => sas.confirm().await.unwrap(),
+                    SasState::Done { .. } => return,
+                    _ => {}
+                }
+            }
+        });
+        assert!(phone.0.tap("Is this you?"));
+        phone.wait("the way with a device", |app| app.tap("Use another device"));
+        phone.see("show the same");
+        assert!(phone.0.tap("They are the same"));
+        phone.see("Confirmed");
+        TOKIO.block_on(other).unwrap();
+        assert!(phone.0.tap("Done"));
+        phone.wait("the device to be confirmed", |app| {
+            !app.texts()
+                .iter()
+                .any(|text| text.contains("Confirm that this"))
+        });
+    });
+}
+
+#[test]
+fn starts_again_with_new_keys() {
+    on_a_phone(|| {
+        let (phone, ..) = second_device();
+        assert!(phone.0.tap("Is this you?"));
+        phone.wait("the last way", |app| app.click("I have neither"));
+        assert!(phone.0.answer_dialog(true));
+        assert!(phone.0.type_text("Password", PASSWORD));
+        assert!(phone.0.tap("Make new keys"));
+        phone.see("With a recovery key");
     });
 }

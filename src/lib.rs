@@ -15,11 +15,14 @@ mod profile;
 mod room;
 mod rooms;
 mod rows;
+mod security;
 mod sign_in;
 #[cfg(test)]
 mod tests;
 mod tour;
 mod ui;
+mod uiaa;
+mod verification;
 
 use std::sync::LazyLock;
 

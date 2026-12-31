@@ -20,6 +20,7 @@ use crate::{
     people::{Address, Finder, Line, Scope},
     room, rooms,
     ui::{Field, FieldKind, Form, MainButton, Note, size, space},
+    verification::Verify,
 };
 
 /// What a row shows of a member.
@@ -231,6 +232,27 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
             || {},
         )
     };
+    let verify = move || {
+        attempt(
+            async move {
+                let (account, _, person) = here.get();
+                let identity = account
+                    .client
+                    .encryption()
+                    .request_user_identity(&person.id)
+                    .await?;
+                let request = identity
+                    .ok_or("This person has no keys yet.")?
+                    .request_verification()
+                    .await?;
+                sheet(
+                    move || ux! { Stack { title: "Compare", Verify { request: request.clone() } } },
+                );
+                Ok(())
+            },
+            || {},
+        )
+    };
     let remove = move || {
         let (_, room, person) = here.get();
         confirm(
@@ -246,6 +268,7 @@ fn Member(account: Account, room: Room, person: Person, may_remove: bool) -> imp
         let mut actions = Vec::new();
         if !me {
             actions.push(MenuItem::new("Write a message", write));
+            actions.push(MenuItem::new("Compare emojis", verify));
             if may_remove {
                 actions.push(MenuItem::new("Remove from the room", remove).destructive());
             }

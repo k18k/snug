@@ -8,6 +8,7 @@ use crate::{
     accounts::Accounts,
     error::explain,
     media::Avatar,
+    security::Security,
     sign_in::SignIn,
     ui::{RADIUS, size, space},
 };
@@ -23,6 +24,17 @@ pub fn Profiles() -> impl IntoView {
             background: Color::Background,
             for account in accounts.list() {
                 Profile { account: account }
+            }
+            if let Load::Ready(accounts) = accounts.get() {
+                if let Some(account) = accounts.first().cloned() {
+                    Button {
+                        on_click: move || {
+                            let client = account.client.clone();
+                            push("Security", move || ux! { Security { client: client.clone() } })
+                        },
+                        "Security"
+                    }
+                }
             }
             Button { on_click: || push("Add an account", || ux! { SignIn {} }), "Add an account" }
         }

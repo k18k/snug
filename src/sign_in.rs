@@ -10,10 +10,8 @@ use matrix_sdk::{
     reqwest::Url,
     ruma::{
         api::client::{
-            account::register,
-            discovery::get_authorization_server_metadata::v1::Prompt,
-            session::get_login_types::v3::LoginType,
-            uiaa::{AuthData, AuthType, Dummy, FallbackAcknowledgement, RegistrationToken},
+            account::register, discovery::get_authorization_server_metadata::v1::Prompt,
+            session::get_login_types::v3::LoginType, uiaa::AuthType,
         },
         serde::Raw,
     },
@@ -27,6 +25,7 @@ use crate::{
     accounts::Accounts,
     error::{Error, explain},
     ui::{Field, FieldKind, Form, MainButton, Mark, Note, size},
+    uiaa::{self, Answers},
 };
 
 /// Where the browser comes back to. The three slashes: an app's own address has no host
@@ -219,7 +218,7 @@ impl Server {
         Ok(Entered::Yes)
     }
 
-    /// Goes through the steps the server wants. Those without a form here open in the browser.
+    /// Goes through the steps the server wants.
     async fn register(&self, name: &str, password: &str, token: &str) -> Result<Entered, Error> {
         let mut request = register::v3::Request::new();
         request.username = Some(name.trim().to_owned());
@@ -233,42 +232,8 @@ impl Server {
             let Some(info) = error.as_uiaa_response() else {
                 return Err(error.into());
             };
-            if let Some(problem) = &info.auth_error {
-                return Err(problem.message.clone().into());
-            }
-            let next = info.flows.iter().min_by_key(|flow| flow.stages.len());
-            let next = next.and_then(|flow| {
-                flow.stages
-                    .iter()
-                    .find(|stage| !info.completed.contains(stage))
-            });
-            let session = info.session.clone();
-            request.auth = Some(match next.ok_or("The server did not say what it wants.")? {
-                AuthType::Dummy => {
-                    let mut dummy = Dummy::new();
-                    dummy.session = session;
-                    AuthData::Dummy(dummy)
-                }
-                AuthType::RegistrationToken => {
-                    let mut answer = RegistrationToken::new(token.trim().to_owned());
-                    answer.session = session;
-                    AuthData::RegistrationToken(answer)
-                }
-                other => {
-                    let session = session.ok_or("The server did not start a session.")?;
-                    let path = format!("_matrix/client/v3/auth/{other}/fallback/web");
-                    let mut page = self.client.homeserver().join(&path)?;
-                    page.query_pairs_mut().append_pair("session", &session);
-                    open_url(page.as_str());
-                    let done = Dialog::new("One more step")
-                        .message("The server has a question in the browser. Come back when you have answered it.")
-                        .action("Continue");
-                    if !done.await {
-                        return Err("The account was not created.".into());
-                    }
-                    AuthData::FallbackAcknowledgement(FallbackAcknowledgement::new(session))
-                }
-            });
+            let answers = Answers::Registration { token };
+            request.auth = Some(uiaa::answer(info, &self.client.homeserver(), &answers).await?);
         }
     }
 }

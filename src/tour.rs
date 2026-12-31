@@ -3,7 +3,7 @@
 
 #[uxide::tests]
 mod tests {
-    use uxide::testing::Driver;
+    use uxide::{prelude::timestamp, testing::Driver};
 
     async fn sign_in(app: &Driver, name: &str, password: &str) {
         app.type_into("Server", "http://localhost:8008").await;
@@ -66,5 +66,30 @@ mod tests {
         app.tap("Leave the room").await;
         app.tap("OK").await;
         app.see("Search rooms").await;
+    }
+
+    async fn keys(app: Driver) {
+        if app.headless().is_some() {
+            return;
+        }
+        // A new account each time: its keys are made on this phone.
+        app.type_into("Server", "http://localhost:8008").await;
+        app.tap("Continue").await;
+        app.tap("Create an account").await;
+        app.type_into("New user name", &format!("tour-{}", timestamp()))
+            .await;
+        app.type_into("New password", "a-long-dev-password").await;
+        app.type_into("Invitation code of the server", "dev-token")
+            .await;
+        app.screenshot("register").await;
+        app.tap("Create the account").await;
+        app.see("Keep your messages").await;
+        app.screenshot("no-rooms").await;
+        app.tap("Keep your messages").await;
+        app.see("Make a recovery key").await;
+        app.screenshot("security").await;
+        app.tap("Make a recovery key").await;
+        app.see("This is shown only once").await;
+        app.screenshot("recovery-key").await;
     }
 }

@@ -28,7 +28,9 @@ use crate::{
     profile::Profiles,
     room,
     rows::Rows,
+    security::SafetyBanner,
     ui::{INK, LIME, Notice, SearchField, Waiting, size, space},
+    verification::{self, Verify},
 };
 
 /// How many rooms the list gets at a time while the user scrolls.
@@ -159,6 +161,14 @@ fn RoomList(account: Account) -> impl IntoView {
     let offline = signal(false);
     // The furthest row that was on the screen: the list grows before the user gets to its end.
     let furthest = signal(0_usize);
+    let client = account.client.clone();
+    let mut asking = Box::pin(verification::requests(&client));
+    spawn(async move {
+        while let Some(request) = asking.next().await {
+            sheet(move || ux! { Stack { title: "Compare", Verify { request: request.clone() } } });
+        }
+    });
+
     let mut state = account.sync.state();
     let queue = account.client.clone();
     spawn(async move {
@@ -194,6 +204,7 @@ fn RoomList(account: Account) -> impl IntoView {
                 padding_y: space::S,
                 SearchField { label: "Search rooms", value: search }
             }
+            SafetyBanner { client: client }
             if offline.get() {
                 View {
                     padding_bottom: space::S,
