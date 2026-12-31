@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-uxide = "0.9.0"
+uxide = "0.10.0"
 matrix-sdk = { version = "0.21.0", features = ["bundled-sqlite", "experimental-search", "experimental-widgets", "markdown"] }
 matrix-sdk-ui = { version = "0.21.0", features = ["experimental-search"] }
 futures-util = "0.3"
@@ -15,29 +15,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "sync"] }
 
-# The SDK makes a lot of code. Optimized for size and as one piece, the app is a quarter of what it
-# is with the defaults of Cargo.
-[profile.release]
-opt-level = "s"
-lto = "fat"
-codegen-units = 1
-
-# While developing too, the code of the SDK is most of the app, and unoptimized it is three times as
-# much. A panic still says its file and line; only the names of functions in a backtrace are gone.
-# The app itself stays unoptimized: with `opt-level = 1` a change takes ten seconds and not one.
-[profile.dev]
-debug = false
-strip = "symbols"
-
+# Uxide makes the builds for phones small. This does it for the tests on this computer.
 [profile.dev.package."*"]
-opt-level = "s"
-codegen-units = 1
 debug = false
-
-# The tests run on this computer, where backtraces are worth more than space.
-[profile.test]
-debug = "line-tables-only"
-strip = "none"
+opt-level = "s"
 
 # A workspace of its own, even when created inside another project.
 [workspace]

@@ -23,7 +23,6 @@ mod profile;
 mod rich;
 mod room;
 mod rooms;
-mod rows;
 mod security;
 mod sign_in;
 mod sound;
@@ -42,7 +41,7 @@ use uxide::prelude::*;
 use crate::{
     accounts::Accounts,
     rooms::Rooms,
-    sign_in::{Browser, SignIn},
+    sign_in::SignIn,
     ui::{Notice, Waiting},
 };
 
@@ -52,26 +51,13 @@ pub enum Page {
     Home,
     #[route("/{user}/{room}")]
     Room { user: String, room: String },
-    /// Where the browser comes back to after signing in; see `sign_in::REDIRECT`.
-    #[route(
-        "/signed-in?code={code}&state={state}&loginToken={login_token}&error={error}&error_description={error_description}"
-    )]
-    SignedIn {
-        code: Option<String>,
-        state: Option<String>,
-        login_token: Option<String>,
-        error: Option<String>,
-        error_description: Option<String>,
-    },
 }
 
 #[component]
 pub fn App() -> impl IntoView {
     ui::set_colors();
     let accounts = Accounts::new();
-    let browser = Browser::default();
     provide_context(accounts);
-    provide_context(browser.clone());
     spawn(accounts.restore());
     Notifications::on_token(move |token| spawn(accounts.push_to(token)));
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
@@ -81,16 +67,6 @@ pub fn App() -> impl IntoView {
         move |page| match &page {
             Page::Home => {}
             Page::Room { user, room } => room::arrive(accounts, user, room),
-            // The SDK reads the answer itself, so it gets the same query again.
-            Page::SignedIn { .. } => {
-                let address = page.address();
-                browser.came_back(
-                    address
-                        .split_once('?')
-                        .map_or("", |(_, query)| query)
-                        .to_owned(),
-                );
-            }
         },
     );
 
@@ -133,17 +109,9 @@ static TOKIO: LazyLock<tokio::runtime::Runtime> =
 
 struct Tokio;
 
-impl Tokio {
-    /// Uxide enters its runtime for async code only, but a client of matrix-sdk also needs tokio
-    /// when it is dropped, such as with the screen that held it. So the main thread never leaves.
-    fn start() {
-        std::mem::forget(TOKIO.enter());
-        uxide::set_runtime(Self);
-    }
-}
-
 impl uxide::Runtime for Tokio {
     fn enter(&self, run: &mut dyn FnMut()) {
+        let _inside = TOKIO.enter();
         run();
     }
     fn background(&self, work: Box<dyn FnOnce() + Send>) {
@@ -153,6 +121,6 @@ impl uxide::Runtime for Tokio {
 
 #[uxide::main]
 fn main() {
-    Tokio::start();
+    uxide::set_runtime(Tokio);
     uxide::launch(App);
 }

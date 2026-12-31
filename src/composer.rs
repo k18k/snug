@@ -198,7 +198,7 @@ pub fn Composer(chat: Chat) -> impl IntoView {
                         label: "Message",
                         multiline: true,
                         bare: true,
-                        height: move || text.with(|text| field_height(text)),
+                        max_lines: 6,
                         font_size: size::BODY,
                         focus: field,
                     }
@@ -231,21 +231,6 @@ pub fn Composer(chat: Chat) -> impl IntoView {
             }
         }
     }
-}
-
-/// As high as the text, up to six lines; then the field scrolls. On iOS Uxide gives every field with
-/// several lines the height of three, and says nothing of how many there are, so this estimates.
-fn field_height(text: &str) -> f64 {
-    const LINE: f64 = 22.0;
-    const LETTER: f64 = 8.0;
-    // Beside the field there are its own padding and the two buttons with their gaps.
-    let width = window_size().width - 4.0 * space::M - 2.0 * (HEIGHT + space::S);
-    let lines = text.split('\n').map(|line| {
-        (line.chars().count() as f64 * LETTER / width)
-            .ceil()
-            .max(1.0)
-    });
-    lines.sum::<f64>().min(6.0) * LINE
 }
 
 /// What the message will belong to, over the field.

@@ -1,7 +1,5 @@
 //! Signing in: first the server, then the newest way in that it offers.
 
-use std::{cell::RefCell, rc::Rc};
-
 use matrix_sdk::{
     Client,
     authentication::oauth::registration::{
@@ -17,8 +15,7 @@ use matrix_sdk::{
     },
     utils::UrlOrQuery,
 };
-use tokio::sync::oneshot;
-use uxide::prelude::*;
+use uxide::{prelude::*, sign_in::SignInError};
 
 use crate::{
     account::Store,
@@ -28,33 +25,11 @@ use crate::{
     uiaa::{self, Answers},
 };
 
-/// Where the browser comes back to. The three slashes: an app's own address has no host
-/// (RFC 8252), and Uxide wants `://` before a path.
-const REDIRECT: &str = "io.github.k18k.snug:///signed-in";
+/// Where the page of the server comes back to. One slash: an app's own address has no host (RFC 8252).
+const REDIRECT: &str = "io.github.k18k.snug:/signed-in";
 /// The page of the app. The servers want its host to be the scheme above, backwards.
 const HOMEPAGE: &str = "https://k18k.github.io/snug/";
 const DEVICE: &str = "Snug";
-
-/// Waits for the browser of the system. `Route::SignedIn` in lib.rs hands over what it brings.
-#[derive(Clone, Default)]
-pub struct Browser(Rc<RefCell<Option<oneshot::Sender<String>>>>);
-
-impl Browser {
-    /// The query of the address the browser came back with, or `None` if another visit began.
-    async fn visit(&self, url: &str) -> Option<String> {
-        let (sender, answer) = oneshot::channel();
-        self.0.replace(Some(sender));
-        open_url(url);
-        answer.await.ok()
-    }
-
-    pub fn came_back(&self, query: String) {
-        if let Some(waiting) = self.0.take() {
-            // Nobody waits any more if the screen was closed.
-            let _ = waiting.send(query);
-        }
-    }
-}
 
 /// A server that has answered, and a client for it that is not signed in yet.
 #[derive(Clone)]
@@ -93,8 +68,18 @@ enum Registration {
 
 enum Entered {
     Yes,
-    /// Another visit to the browser began before this one came back.
+    /// The user has closed the page of the server.
     TurnedBack,
+}
+
+/// Shows a page of the server, and gives the address that it went to in the end, or `None` if the
+/// user has closed it.
+async fn visit(page: &str) -> Result<Option<Url>, Error> {
+    match sign_in_at(page, REDIRECT).await {
+        Ok(back) => Ok(Some(Url::parse(&back)?)),
+        Err(SignInError::Cancelled) => Ok(None),
+        Err(SignInError::Failed(reason)) => Err(reason.into()),
+    }
 }
 
 impl Server {
@@ -166,7 +151,7 @@ impl Server {
         })
     }
 
-    async fn oauth(&self, browser: &Browser, create: bool) -> Result<Entered, Error> {
+    async fn oauth(&self, create: bool) -> Result<Entered, Error> {
         let homepage = Url::parse(HOMEPAGE)?;
         let redirect = Url::parse(REDIRECT)?;
         let grant = OAuthGrantType::AuthorizationCode {
@@ -185,23 +170,23 @@ impl Server {
             login = login.prompt(vec![Prompt::Create]);
         }
         let page = login.build().await?;
-        let Some(query) = browser.visit(page.url.as_str()).await else {
+        let Some(back) = visit(page.url.as_str()).await? else {
             oauth.abort_login(&page.state).await;
             return Ok(Entered::TurnedBack);
         };
-        oauth.finish_login(UrlOrQuery::Query(query)).await?;
+        oauth.finish_login(UrlOrQuery::Url(back)).await?;
         Ok(Entered::Yes)
     }
 
-    async fn sso(&self, browser: &Browser, provider: &Provider) -> Result<Entered, Error> {
+    async fn sso(&self, provider: &Provider) -> Result<Entered, Error> {
         let auth = self.client.matrix_auth();
         let page = auth
             .get_sso_login_url(REDIRECT, provider.id.as_deref())
             .await?;
-        let Some(query) = browser.visit(&page).await else {
+        let Some(back) = visit(&page).await? else {
             return Ok(Entered::TurnedBack);
         };
-        auth.login_with_sso_callback(UrlOrQuery::Query(query))?
+        auth.login_with_sso_callback(UrlOrQuery::Url(back))?
             .initial_device_display_name(DEVICE)
             .request_refresh_token()
             .await?;
@@ -286,7 +271,6 @@ enum Way {
 #[component]
 fn WayIn(server: Server) -> impl IntoView {
     let accounts = use_context::<Accounts>();
-    let browser = stored(use_context::<Browser>());
     let busy = signal(false);
     let creating = signal(false);
     let (name, password, token) = (
@@ -299,12 +283,14 @@ fn WayIn(server: Server) -> impl IntoView {
 
     let go = move |way: Way| {
         spawn(async move {
-            let (server, browser) = (server.get(), browser.get());
-            // The buttons stay alive while the browser is open: who turns back can try again.
-            busy.set(matches!(way, Way::Password | Way::Register));
+            if busy.get_untracked() {
+                return;
+            }
+            let server = server.get();
+            busy.set(true);
             let entered = match way {
-                Way::OAuth { create } => server.oauth(&browser, create).await,
-                Way::Sso(provider) => server.sso(&browser, &provider).await,
+                Way::OAuth { create } => server.oauth(create).await,
+                Way::Sso(provider) => server.sso(&provider).await,
                 Way::Password => server.password(&name.get(), &password.get()).await,
                 Way::Register => {
                     server
@@ -314,7 +300,7 @@ fn WayIn(server: Server) -> impl IntoView {
             };
             let added = match entered {
                 Ok(Entered::Yes) => accounts.add(server.client, server.store).await,
-                Ok(Entered::TurnedBack) => return,
+                Ok(Entered::TurnedBack) => return busy.set(false),
                 Err(error) => Err(error),
             };
             busy.set(false);

@@ -31,17 +31,6 @@ values = { element_call = "http://localhost:8010/room" }
 
 [ios]
 
-[ios.build_settings]
-# The app is one program that offers nothing to others. Otherwise the names of 165,000 functions of
-# Rust are in it, more than half of a debug build.
-ENABLE_DEBUG_DYLIB = "NO"
-OTHER_LDFLAGS = "-Wl,-no_exported_symbols $(SNUG_NAMES)"
-# While developing they are not needed inside either. A release needs them for the dSYM.
-"SNUG_NAMES[config=Debug]" = "-Wl,-x"
-# Takes the names of the functions out of the app. They stay in the dSYM beside it.
-DEPLOYMENT_POSTPROCESSING = "YES"
-STRIP_STYLE = "non-global"
-
 [android]
 # For calls. The web view asks for them when a call begins.
 permissions = [
@@ -49,6 +38,10 @@ permissions = [
     "android.permission.RECORD_AUDIO",
     "android.permission.MODIFY_AUDIO_SETTINGS",
 ]
+
+[ios.build_settings]
+# Uxide 0.10.0 leaves the names of all functions in what Xcode puts on an iPhone: half of its size.
+UXIDE_NAMES = "-Wl,-S,-x"
 
 [ios.info]
 NSCameraUsageDescription = "Takes photos that you send, and shows you to others in a call."

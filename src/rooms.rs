@@ -32,7 +32,6 @@ use crate::{
     new_chat::NewChat,
     profile::Profiles,
     room,
-    rows::Rows,
     security::SafetyBanner,
     spaces,
     ui::{INK, LIME, Notice, SearchField, Waiting, size, space},
@@ -206,7 +205,7 @@ pub fn Rooms(account: Account) -> impl IntoView {
 
 #[component]
 fn RoomList(account: Account) -> impl IntoView {
-    let rooms = Rows::<Summary>::new();
+    let rooms = signal(Vector::<Summary>::new());
     let loaded = signal(Load::<()>::Loading);
     let search = signal(String::new());
     let part = signal(Part::All);
@@ -277,7 +276,7 @@ fn RoomList(account: Account) -> impl IntoView {
         all
     };
     let has_rooms = memo(move || match loaded.get() {
-        Load::Ready(()) => Load::Ready(rooms.count() > 0),
+        Load::Ready(()) => Load::Ready(rooms.with(|rooms| !rooms.is_empty())),
         Load::Loading => Load::Loading,
         Load::Failed(error) => Load::Failed(error),
     });
@@ -366,7 +365,7 @@ fn RoomList(account: Account) -> impl IntoView {
                         grow: 1,
                         separators: false,
                         row_padding: 0,
-                        count: move || rooms.count(),
+                        count: move || rooms.with(Vector::len),
                         row: move |index: Signal<usize>| {
                             effect(move || {
                                 if index.get() > furthest.get_untracked() {
@@ -377,14 +376,16 @@ fn RoomList(account: Account) -> impl IntoView {
                                 RoomRow {
                                     busy: busy,
                                     client: account.get().client,
-                                    room: memo(move || rooms.get(index.get())),
+                                    room: memo(move || {
+                                        rooms.with(|rooms| rooms.get(index.get()).cloned())
+                                    }),
                                 }
                             }
                         },
                         on_select: move |index: usize| {
                             let account = account.get();
                             if let Some(room) = rooms
-                                .get(index)
+                                .with(|rooms| rooms.get(index).cloned())
                                 .and_then(|room| account.client.get_room(&room.id))
                             {
                                 room::open(&account, &room);
@@ -400,7 +401,7 @@ fn RoomList(account: Account) -> impl IntoView {
 /// Keeps the list as the server and the search field say.
 async fn follow(
     account: Account,
-    shown: Rows<Summary>,
+    shown: Signal<Vector<Summary>>,
     loaded: Signal<Load<()>>,
     (search, part): (Signal<String>, Signal<Part>),
     furthest: Signal<usize>,
@@ -431,7 +432,7 @@ async fn follow(
     });
     effect(move || {
         // Only a new furthest row asks for more, not the rooms that come.
-        if furthest.get() + PAGE / 2 > uxide::untrack(|| shown.count()) {
+        if furthest.get() + PAGE / 2 > uxide::untrack(|| shown.with(Vector::len)) {
             control.add_one_page();
         }
     });
@@ -593,27 +594,17 @@ fn menu(shown: &Summary, room: &Room, busy: Signal<bool>) -> Vec<MenuItem> {
     ]
 }
 
-/// A pill: its corners are half as high as it is. A larger radius looks bent on iOS, see
-/// UXIDE-NOTES.md, so the height is fixed and the text in it does not grow.
 #[component]
 fn Badge(text: String) -> impl IntoView {
-    const HEIGHT: f64 = 22.0;
     ux! {
         View {
             background: LIME,
-            corner_radius: HEIGHT / 2.0,
-            height: HEIGHT,
-            min_width: HEIGHT,
+            corner_radius: 99,
+            min_width: 22,
             padding_x: 7,
+            padding_y: 2,
             align: Align::Center,
-            justify: Justify::Center,
-            Text {
-                font_size: size::SMALL,
-                max_scale: 1,
-                weight: Weight::Semibold,
-                color: INK,
-                "{text}"
-            }
+            Text { font_size: size::SMALL, weight: Weight::Semibold, color: INK, "{text}" }
         }
     }
 }

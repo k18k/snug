@@ -21,18 +21,14 @@ cd dev/homeserver && docker compose up -d && ./seed.sh && cd ../..
 
 # 2. The app
 uxide run ios --hot
-source dev/android-env.sh && uxide run android --hot
+uxide run android --hot
 ```
 
-Android needs two things more:
+The Android emulator needs the servers under the same addresses as on this computer, once after every start:
 
-- `source dev/android-env.sh` once in every new terminal. Without it the build stops with
-  `failed to find tool "aarch64-linux-android-clang"`.
-- The servers under the same addresses as on this computer, once after every start of the emulator:
-
-  ```sh
-  adb reverse tcp:8008 tcp:8008 && adb reverse tcp:8009 tcp:8009
-  ```
+```sh
+adb reverse tcp:8008 tcp:8008 && adb reverse tcp:8009 tcp:8009
+```
 
 A real phone on the same Wi-Fi reaches the first server at `http://<address of this computer>:8008`,
 with a password only: SSO and OAuth send the browser to `localhost`. Open the port for it, in a

@@ -31,29 +31,30 @@ use crate::{App, TOKIO, Tokio};
 const PASSWORD_SERVER: &str = "http://localhost:8008";
 const OAUTH_SERVER: &str = "http://localhost:8009";
 
-/// Runs a test on a thread that never ends. Uxide keeps the running tasks in a thread-local, and
-/// what they hold cannot be dropped any more when the thread is ending (see UXIDE-NOTES.md).
-fn on_a_phone(test: impl FnOnce() + Send + 'static) {
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
-        done.send(result.map_err(|_| "it failed, see above"))
-            .unwrap();
-        loop {
-            std::thread::park();
-        }
-    });
-    finished.recv().unwrap().unwrap();
-}
-
 struct Phone(Headless);
 
 impl Phone {
     fn new() -> Self {
-        Tokio::start();
+        uxide::set_runtime(Tokio);
         let phone = Self(Headless::mount(App));
         assert!(phone.0.reply_native("Secrets.get", None::<String>));
         phone
+    }
+
+    /// The address that the app has opened for signing in.
+    fn page(&self) -> String {
+        let asked = |app: &Headless| {
+            let calls = app.native_calls();
+            let call = calls.iter().rev().find_map(|call| {
+                call.strip_prefix("SignIn.open(")?
+                    .strip_suffix(')')
+                    .map(str::to_owned)
+            })?;
+            let call: serde_json::Value = serde_json::from_str(&call).ok()?;
+            call["url"].as_str().map(str::to_owned)
+        };
+        self.wait("the page of the server", |app| asked(app).is_some());
+        asked(&self.0).unwrap()
     }
 
     /// Lets the app and the server work until something is true.
@@ -109,88 +110,76 @@ impl Phone {
 
 #[test]
 fn signs_in_with_a_password() {
-    on_a_phone(|| {
-        let phone = Phone::sign_in("admin", "admin");
-        phone.see("General");
-        phone.see("Rust");
-    });
+    let phone = Phone::sign_in("admin", "admin");
+    phone.see("General");
+    phone.see("Rust");
 }
 
 #[test]
 fn searches_the_rooms() {
-    on_a_phone(|| {
-        let phone = Phone::sign_in("admin", "admin");
-        phone.see("General");
-        assert!(phone.0.type_text("Search rooms", "gen"));
-        phone.wait("only one room", |app| {
-            !app.texts().contains(&"Rust".to_owned())
-        });
-        phone.see("General");
-        assert!(phone.0.type_text("Search rooms", "no such room"));
-        phone.see("No room with this name");
+    let phone = Phone::sign_in("admin", "admin");
+    phone.see("General");
+    assert!(phone.0.type_text("Search rooms", "gen"));
+    phone.wait("only one room", |app| {
+        !app.texts().contains(&"Rust".to_owned())
     });
+    phone.see("General");
+    assert!(phone.0.type_text("Search rooms", "no such room"));
+    phone.see("No room with this name");
 }
 
 #[test]
 fn several_accounts_and_signing_out() {
-    on_a_phone(|| {
-        let phone = Phone::sign_in("admin", "admin");
-        phone.see("General");
-        assert!(phone.0.click("Accounts"));
-        phone.see("@admin:localhost");
-        assert!(phone.0.click("Add an account"));
-        let other = Friend::new();
-        let id = other.client.user_id().unwrap().to_string();
-        phone.password(&other.name, PASSWORD);
-        phone.see("No rooms yet");
-        assert!(phone.0.click("Accounts"));
-        phone.see(&id);
-        phone.see("@admin:localhost");
-        assert!(phone.0.click(&format!("Sign out {id}")));
-        assert!(phone.0.answer_dialog(true));
-        phone.wait("one account less", |app| !app.texts().contains(&id));
-        phone.wait("the rooms of the other", |app| {
-            app.swipe_away_sheet();
-            app.texts().contains(&"General".to_owned())
-        });
+    let phone = Phone::sign_in("admin", "admin");
+    phone.see("General");
+    assert!(phone.0.click("Accounts"));
+    phone.see("@admin:localhost");
+    assert!(phone.0.click("Add an account"));
+    let other = Friend::new();
+    let id = other.client.user_id().unwrap().to_string();
+    phone.password(&other.name, PASSWORD);
+    phone.see("No rooms yet");
+    assert!(phone.0.click("Accounts"));
+    phone.see(&id);
+    phone.see("@admin:localhost");
+    assert!(phone.0.click(&format!("Sign out {id}")));
+    assert!(phone.0.answer_dialog(true));
+    phone.wait("one account less", |app| !app.texts().contains(&id));
+    phone.wait("the rooms of the other", |app| {
+        app.swipe_away_sheet();
+        app.texts().contains(&"General".to_owned())
     });
 }
 
 #[test]
 fn a_wrong_password_is_explained() {
-    on_a_phone(|| {
-        Phone::sign_in("ala", "wrong").see_dialog("Not signed in: ");
-    });
+    Phone::sign_in("ala", "wrong").see_dialog("Not signed in: ");
 }
 
 #[test]
 fn a_server_that_is_none_is_explained() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server("http://localhost:1");
-        phone.see_dialog("No Matrix server answers there");
-    });
+    let phone = Phone::new();
+    phone.find_server("http://localhost:1");
+    phone.see_dialog("No Matrix server answers there");
 }
 
 #[test]
 fn creates_an_account() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server(PASSWORD_SERVER);
-        phone.wait("the way to an account", |app| {
-            app.click("Create an account")
-        });
-        let name = format!("test-{}", TransactionId::new());
-        assert!(phone.0.type_text("New user name", &name));
-        assert!(phone.0.type_text("New password", "a-long-dev-password"));
-        assert!(
-            phone
-                .0
-                .type_text("Invitation code of the server", "dev-token")
-        );
-        assert!(phone.0.tap("Create the account"));
-        phone.see("No rooms yet");
+    let phone = Phone::new();
+    phone.find_server(PASSWORD_SERVER);
+    phone.wait("the way to an account", |app| {
+        app.click("Create an account")
     });
+    let name = format!("test-{}", TransactionId::new());
+    assert!(phone.0.type_text("New user name", &name));
+    assert!(phone.0.type_text("New password", "a-long-dev-password"));
+    assert!(
+        phone
+            .0
+            .type_text("Invitation code of the server", "dev-token")
+    );
+    assert!(phone.0.tap("Create the account"));
+    phone.see("No rooms yet");
 }
 
 /// Plays the user in the browser: opens a page, fills in its forms, and gives the link of the app
@@ -204,9 +193,9 @@ fn browse(page: &str) -> String {
     };
     let mut answer = curl(&[page]);
     for _ in 0..3 {
-        if let Some((_, back)) = answer.split_once("io.github.k18k.snug:///signed-in?") {
+        if let Some((_, back)) = answer.split_once("io.github.k18k.snug:/signed-in?") {
             let end = back.find(['"', '\r']).unwrap();
-            return format!("io.github.k18k.snug:///signed-in?{}", &back[..end])
+            return format!("io.github.k18k.snug:/signed-in?{}", &back[..end])
                 .replace("&amp;", "&");
         }
         let form = answer
@@ -253,52 +242,43 @@ fn browse(page: &str) -> String {
 
 #[test]
 fn the_newest_way_in_is_oauth() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server(OAUTH_SERVER);
-        phone.wait("the sign-in page", |app| app.tap("Open the sign-in page"));
-        phone.wait("the browser", |app| !app.opened_urls().is_empty());
-        let page = phone.0.opened_urls().remove(0);
-        assert!(phone.0.open_link(&browse(&page)));
-        phone.see("No rooms yet");
-        assert!(phone.0.click("Accounts"));
-        phone.see("@ala:localhost:8009");
-    });
+    let phone = Phone::new();
+    phone.find_server(OAUTH_SERVER);
+    phone.wait("the sign-in page", |app| app.tap("Open the sign-in page"));
+    let page = phone.page();
+    assert!(phone.0.sign_in(&browse(&page)));
+    phone.see("No rooms yet");
+    assert!(phone.0.click("Accounts"));
+    phone.see("@ala:localhost:8009");
 }
 
 #[test]
 fn an_oauth_sign_in_that_was_refused_is_explained() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server(OAUTH_SERVER);
-        phone.wait("the sign-in page", |app| app.tap("Open the sign-in page"));
-        phone.wait("the browser", |app| !app.opened_urls().is_empty());
-        let page = phone.0.opened_urls().remove(0);
-        let state = page
-            .split("state=")
-            .nth(1)
-            .unwrap()
-            .split('&')
-            .next()
-            .unwrap();
-        let back = format!("io.github.k18k.snug:///signed-in?state={state}&error=access_denied");
-        assert!(phone.0.open_link(&back));
-        phone.see_dialog("Not signed in: ");
-    });
+    let phone = Phone::new();
+    phone.find_server(OAUTH_SERVER);
+    phone.wait("the sign-in page", |app| app.tap("Open the sign-in page"));
+    let page = phone.page();
+    let state = page
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    let back = format!("io.github.k18k.snug:/signed-in?state={state}&error=access_denied");
+    assert!(phone.0.sign_in(&back));
+    phone.see_dialog("Not signed in: ");
 }
 
 #[test]
 fn signs_in_with_sso() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server(PASSWORD_SERVER);
-        phone.wait("the button", |app| app.tap("Continue with Test SSO"));
-        phone.wait("the browser", |app| !app.opened_urls().is_empty());
-        let page = phone.0.opened_urls().remove(0);
-        let back = browse(&page);
-        assert!(phone.0.open_link(&back), "{back}");
-        phone.see("No rooms yet");
-    });
+    let phone = Phone::new();
+    phone.find_server(PASSWORD_SERVER);
+    phone.wait("the button", |app| app.tap("Continue with Test SSO"));
+    let page = phone.page();
+    let back = browse(&page);
+    assert!(phone.0.sign_in(&back), "{back}");
+    phone.see("No rooms yet");
 }
 
 const PASSWORD: &str = "a-long-dev-password";
@@ -388,146 +368,136 @@ fn chatting() -> (Phone, Friend, Room) {
 
 #[test]
 fn an_encrypted_conversation() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        friend.say(&room, "Tea at five?");
-        phone.see("Tea at five?");
+    let (phone, friend, room) = chatting();
+    friend.say(&room, "Tea at five?");
+    phone.see("Tea at five?");
 
-        assert!(phone.0.type_text("Message", "Yes, gladly"));
-        assert!(phone.0.click("Send"));
-        phone.see("Yes, gladly");
-        friend.hears(&room, &phone, "Yes, gladly");
-    });
+    assert!(phone.0.type_text("Message", "Yes, gladly"));
+    assert!(phone.0.click("Send"));
+    phone.see("Yes, gladly");
+    friend.hears(&room, &phone, "Yes, gladly");
 }
 
 #[test]
 fn replies_reacts_edits_and_deletes() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        friend.say(&room, "Tea at five?");
-        phone.see("Tea at five?");
-        assert!(phone.0.choose("❤️"));
-        phone.see("❤️ 1");
-        friend.hears(&room, &phone, "❤️");
+    let (phone, friend, room) = chatting();
+    friend.say(&room, "Tea at five?");
+    phone.see("Tea at five?");
+    assert!(phone.0.choose("❤️"));
+    phone.see("❤️ 1");
+    friend.hears(&room, &phone, "❤️");
 
-        assert!(phone.0.choose("Reply"));
-        phone.see("Reply to friend-");
-        assert!(phone.0.type_text("Message", "At six"));
-        assert!(phone.0.click("Send"));
-        friend.hears(&room, &phone, "At six");
-        phone.wait("the reply to be sent", |app| {
-            !app.texts().contains(&"sending".to_owned())
-        });
-
-        assert!(phone.0.choose("Edit"));
-        phone.see("Edit the message");
-        assert!(phone.0.type_text("Message", "At seven"));
-        assert!(phone.0.click("Send"));
-        phone.see("At seven");
-        phone.see("edited");
-        friend.hears(&room, &phone, "At seven");
-
-        assert!(phone.0.choose("Delete"));
-        assert!(phone.0.answer_dialog(true));
-        phone.see("Message deleted");
+    assert!(phone.0.choose("Reply"));
+    phone.see("Reply to friend-");
+    assert!(phone.0.type_text("Message", "At six"));
+    assert!(phone.0.click("Send"));
+    friend.hears(&room, &phone, "At six");
+    phone.wait("the reply to be sent", |app| {
+        !app.texts().contains(&"sending".to_owned())
     });
+
+    assert!(phone.0.choose("Edit"));
+    phone.see("Edit the message");
+    assert!(phone.0.type_text("Message", "At seven"));
+    assert!(phone.0.click("Send"));
+    phone.see("At seven");
+    phone.see("edited");
+    friend.hears(&room, &phone, "At seven");
+
+    assert!(phone.0.choose("Delete"));
+    assert!(phone.0.answer_dialog(true));
+    phone.see("Message deleted");
 }
 
 #[test]
 fn makes_a_room_invites_and_leaves() {
-    on_a_phone(|| {
-        let friend = Friend::new();
-        let me = Friend::new();
-        let phone = Phone::sign_in(&me.name, PASSWORD);
-        phone.see("No rooms yet");
-        assert!(phone.0.click("New chat"));
-        assert!(phone.0.click("Create a room"));
-        phone.see("Messages are encrypted");
-        assert!(phone.0.type_text("Name", "Garden"));
-        assert!(
-            phone
-                .0
-                .type_text("What is it about? (optional)", "Tomatoes")
-        );
-        assert!(phone.0.tap("Create the room"));
-        phone.wait("the field", |app| app.type_text("Message", ""));
-        assert_eq!(phone.0.title().as_deref(), Some("Garden"));
+    let friend = Friend::new();
+    let me = Friend::new();
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("No rooms yet");
+    assert!(phone.0.click("New chat"));
+    assert!(phone.0.click("Create a room"));
+    phone.see("Messages are encrypted");
+    assert!(phone.0.type_text("Name", "Garden"));
+    assert!(
+        phone
+            .0
+            .type_text("What is it about? (optional)", "Tomatoes")
+    );
+    assert!(phone.0.tap("Create the room"));
+    phone.wait("the field", |app| app.type_text("Message", ""));
+    assert_eq!(phone.0.title().as_deref(), Some("Garden"));
 
-        assert!(phone.0.click("About this room"));
-        phone.see("People (1)");
-        phone.see("Tomatoes");
-        assert!(phone.0.click("Invite"));
-        assert!(phone.0.type_text(
-            "Name or @name:server",
-            friend.client.user_id().unwrap().as_str()
-        ));
-        phone.wait("the friend", |app| {
-            app.click(&friend.name) || app.click("Use this address")
-        });
-        phone.see("People (2)");
-        phone.see("Invited");
-
-        assert!(phone.0.click("Leave the room"));
-        assert!(phone.0.answer_dialog(true));
-        phone.see("No rooms yet");
+    assert!(phone.0.click("About this room"));
+    phone.see("People (1)");
+    phone.see("Tomatoes");
+    assert!(phone.0.click("Invite"));
+    assert!(phone.0.type_text(
+        "Name or @name:server",
+        friend.client.user_id().unwrap().as_str()
+    ));
+    phone.wait("the friend", |app| {
+        app.click(&friend.name) || app.click("Use this address")
     });
+    phone.see("People (2)");
+    phone.see("Invited");
+
+    assert!(phone.0.click("Leave the room"));
+    assert!(phone.0.answer_dialog(true));
+    phone.see("No rooms yet");
 }
 
 #[test]
 fn joins_a_public_room_and_starts_a_chat() {
-    on_a_phone(|| {
-        let (me, friend) = (Friend::new(), Friend::new());
-        let phone = Phone::sign_in(&me.name, PASSWORD);
-        phone.see("No rooms yet");
-        let find = "Name, @name:server or #room:server";
-        assert!(phone.0.click("New chat"));
-        assert!(phone.0.type_text(find, "#rust:localhost"));
-        phone.wait("the room", |app| {
-            app.click("Rust") || app.click("Use this address")
-        });
-        phone.wait("the field", |app| app.type_text("Message", ""));
-        assert!(phone.0.back());
-
-        assert!(phone.0.click("New chat"));
-        assert!(
-            phone
-                .0
-                .type_text(find, friend.client.user_id().unwrap().as_str())
-        );
-        // An impatient user taps twice.
-        phone.wait("the friend", |app| {
-            let tap = || app.click(&friend.name) || app.click("Use this address");
-            tap() && tap()
-        });
-        phone.wait("the field", |app| app.type_text("Message", "Hello"));
-        assert!(phone.0.click("Send"));
-        phone.see("Hello");
-        phone.wait("the invitation", |_| {
-            !friend.client.invited_rooms().is_empty()
-        });
-        std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(friend.client.invited_rooms().len(), 1);
+    let (me, friend) = (Friend::new(), Friend::new());
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("No rooms yet");
+    let find = "Name, @name:server or #room:server";
+    assert!(phone.0.click("New chat"));
+    assert!(phone.0.type_text(find, "#rust:localhost"));
+    phone.wait("the room", |app| {
+        app.click("Rust") || app.click("Use this address")
     });
+    phone.wait("the field", |app| app.type_text("Message", ""));
+    assert!(phone.0.back());
+
+    assert!(phone.0.click("New chat"));
+    assert!(
+        phone
+            .0
+            .type_text(find, friend.client.user_id().unwrap().as_str())
+    );
+    // An impatient user taps twice.
+    phone.wait("the friend", |app| {
+        let tap = || app.click(&friend.name) || app.click("Use this address");
+        tap() && tap()
+    });
+    phone.wait("the field", |app| app.type_text("Message", "Hello"));
+    assert!(phone.0.click("Send"));
+    phone.see("Hello");
+    phone.wait("the invitation", |_| {
+        !friend.client.invited_rooms().is_empty()
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(friend.client.invited_rooms().len(), 1);
 }
 
 #[test]
 fn sends_a_picture() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        let picture = std::path::absolute("assets/icon.png").unwrap();
-        assert!(phone.0.choose("Photo"));
-        let picked = serde_json::json!({
-            "url": format!("file://{}", picture.display()), "name": "icon.png", "mime": "image/png",
-            "size": picture.metadata().unwrap().len(),
-        });
-        assert!(phone.0.reply_native("Files.pickPhoto", picked));
-        phone.wait("the picture", |app| {
-            app.images()
-                .iter()
-                .any(|image| image.starts_with("file://"))
-        });
-        friend.hears(&room, &phone, "\"w\":1024");
+    let (phone, friend, room) = chatting();
+    let picture = std::path::absolute("assets/icon.png").unwrap();
+    assert!(phone.0.choose("Photo"));
+    let picked = serde_json::json!({
+        "url": format!("file://{}", picture.display()), "name": "icon.png", "mime": "image/png",
+        "size": picture.metadata().unwrap().len(),
     });
+    assert!(phone.0.reply_native("Files.pickPhoto", picked));
+    phone.wait("the picture", |app| {
+        app.images()
+            .iter()
+            .any(|image| image.starts_with("file://"))
+    });
+    friend.hears(&room, &phone, "\"w\":1024");
 }
 
 /// Somebody whose other device has a chat from before Snug, and Snug beside it, not confirmed yet.
@@ -542,400 +512,373 @@ fn second_device() -> (Phone, Friend, Friend) {
 
 #[test]
 fn makes_a_recovery_key() {
-    on_a_phone(|| {
-        let phone = Phone::new();
-        phone.find_server(PASSWORD_SERVER);
-        phone.wait("the way to an account", |app| {
-            app.click("Create an account")
-        });
-        let name = format!("test-{}", TransactionId::new());
-        assert!(phone.0.type_text("New user name", &name));
-        assert!(phone.0.type_text("New password", PASSWORD));
-        assert!(
-            phone
-                .0
-                .type_text("Invitation code of the server", "dev-token")
-        );
-        assert!(phone.0.tap("Create the account"));
-        phone.see("Keep your messages");
-        assert!(phone.0.tap("Keep your messages"));
-        phone.wait("the button", |app| app.tap("Make a recovery key"));
-        phone.see("This is shown only once");
-        assert!(phone.0.tap("Copy"));
-        assert!(phone.0.clipboard().is_some_and(|key| key.len() > 40));
-        assert!(phone.0.click("I have saved it"));
-        phone.see("This device is confirmed");
-        assert!(phone.0.back());
-        phone.wait("no banner", |app| {
-            !app.texts().contains(&"Keep your messages".to_owned())
-        });
+    let phone = Phone::new();
+    phone.find_server(PASSWORD_SERVER);
+    phone.wait("the way to an account", |app| {
+        app.click("Create an account")
+    });
+    let name = format!("test-{}", TransactionId::new());
+    assert!(phone.0.type_text("New user name", &name));
+    assert!(phone.0.type_text("New password", PASSWORD));
+    assert!(
+        phone
+            .0
+            .type_text("Invitation code of the server", "dev-token")
+    );
+    assert!(phone.0.tap("Create the account"));
+    phone.see("Keep your messages");
+    assert!(phone.0.tap("Keep your messages"));
+    phone.wait("the button", |app| app.tap("Make a recovery key"));
+    phone.see("This is shown only once");
+    assert!(phone.0.tap("Copy"));
+    assert!(phone.0.clipboard().is_some_and(|key| key.len() > 40));
+    assert!(phone.0.click("I have saved it"));
+    phone.see("This device is confirmed");
+    assert!(phone.0.back());
+    phone.wait("no banner", |app| {
+        !app.texts().contains(&"Keep your messages".to_owned())
     });
 }
 
 #[test]
 fn the_recovery_key_opens_old_messages() {
-    on_a_phone(|| {
-        let (phone, me, _) = second_device();
-        let recovery = me.client.encryption().recovery();
-        let key = TOKIO.block_on(async {
-            recovery
-                .enable()
-                .wait_for_backups_to_upload()
-                .await
-                .unwrap()
-        });
-        assert!(phone.0.tap("Is this you?"));
-        phone.wait("the way with a key", |app| {
-            app.tap("Enter the recovery key")
-        });
-        assert!(phone.0.type_text("Recovery key", &key));
-        assert!(phone.0.tap("Continue"));
-        phone.see("This device is confirmed");
-        assert!(phone.0.back());
-        assert!(phone.0.select_row(0));
-        phone.wait("the message itself", |app| {
-            app.texts().contains(&"From before".to_owned())
-        });
+    let (phone, me, _) = second_device();
+    let recovery = me.client.encryption().recovery();
+    let key = TOKIO.block_on(async {
+        recovery
+            .enable()
+            .wait_for_backups_to_upload()
+            .await
+            .unwrap()
+    });
+    assert!(phone.0.tap("Is this you?"));
+    phone.wait("the way with a key", |app| {
+        app.tap("Enter the recovery key")
+    });
+    assert!(phone.0.type_text("Recovery key", &key));
+    assert!(phone.0.tap("Continue"));
+    phone.see("This device is confirmed");
+    assert!(phone.0.back());
+    assert!(phone.0.select_row(0));
+    phone.wait("the message itself", |app| {
+        app.texts().contains(&"From before".to_owned())
     });
 }
 
 #[test]
 fn two_devices_compare_emojis() {
-    on_a_phone(|| {
-        let (phone, me, _) = second_device();
-        let client = me.client.clone();
-        // The other device accepts, and says that the emojis are the same.
-        let other = TOKIO.spawn(async move {
-            let request = Box::pin(crate::verification::requests(&client))
-                .next()
-                .await
-                .unwrap();
-            request.accept().await.unwrap();
-            let mut changes = request.changes();
-            let sas = loop {
-                if let VerificationRequestState::Transitioned {
-                    verification: Verification::SasV1(sas),
-                } = changes.next().await.unwrap()
-                {
-                    break sas;
-                }
-            };
-            sas.accept().await.unwrap();
-            let mut changes = sas.changes();
-            while let Some(state) = changes.next().await {
-                match state {
-                    SasState::KeysExchanged { .. } => sas.confirm().await.unwrap(),
-                    SasState::Done { .. } => return,
-                    _ => {}
-                }
+    let (phone, me, _) = second_device();
+    let client = me.client.clone();
+    // The other device accepts, and says that the emojis are the same.
+    let other = TOKIO.spawn(async move {
+        let request = Box::pin(crate::verification::requests(&client))
+            .next()
+            .await
+            .unwrap();
+        request.accept().await.unwrap();
+        let mut changes = request.changes();
+        let sas = loop {
+            if let VerificationRequestState::Transitioned {
+                verification: Verification::SasV1(sas),
+            } = changes.next().await.unwrap()
+            {
+                break sas;
             }
-        });
-        // A device ignores the requests of one that it has not heard of yet.
-        let known = me.client.clone();
-        phone.wait("the other device to know this one", |_| {
-            let user = known.user_id().unwrap();
-            let devices = TOKIO.block_on(known.encryption().get_user_devices(user));
-            devices.unwrap().devices().count() == 2
-        });
-        assert!(phone.0.tap("Is this you?"));
-        phone.wait("the way with a device", |app| app.tap("Use another device"));
-        phone.see("show the same");
-        assert!(phone.0.tap("They are the same"));
-        phone.see("Confirmed");
-        TOKIO.block_on(other).unwrap();
-        assert!(phone.0.tap("Done"));
-        phone.wait("the device to be confirmed", |app| {
-            !app.texts()
-                .iter()
-                .any(|text| text.contains("Confirm that this"))
-        });
+        };
+        sas.accept().await.unwrap();
+        let mut changes = sas.changes();
+        while let Some(state) = changes.next().await {
+            match state {
+                SasState::KeysExchanged { .. } => sas.confirm().await.unwrap(),
+                SasState::Done { .. } => return,
+                _ => {}
+            }
+        }
+    });
+    // A device ignores the requests of one that it has not heard of yet.
+    let known = me.client.clone();
+    phone.wait("the other device to know this one", |_| {
+        let user = known.user_id().unwrap();
+        let devices = TOKIO.block_on(known.encryption().get_user_devices(user));
+        devices.unwrap().devices().count() == 2
+    });
+    assert!(phone.0.tap("Is this you?"));
+    phone.wait("the way with a device", |app| app.tap("Use another device"));
+    phone.see("show the same");
+    assert!(phone.0.tap("They are the same"));
+    phone.see("Confirmed");
+    TOKIO.block_on(other).unwrap();
+    assert!(phone.0.tap("Done"));
+    phone.wait("the device to be confirmed", |app| {
+        !app.texts()
+            .iter()
+            .any(|text| text.contains("Confirm that this"))
     });
 }
 
 #[test]
 fn starts_again_with_new_keys() {
-    on_a_phone(|| {
-        let (phone, ..) = second_device();
-        assert!(phone.0.tap("Is this you?"));
-        phone.wait("the last way", |app| app.click("I have neither"));
-        assert!(phone.0.answer_dialog(true));
-        assert!(phone.0.type_text("Password", PASSWORD));
-        assert!(phone.0.tap("Make new keys"));
-        phone.see("With a recovery key");
-    });
+    let (phone, ..) = second_device();
+    assert!(phone.0.tap("Is this you?"));
+    phone.wait("the last way", |app| app.click("I have neither"));
+    assert!(phone.0.answer_dialog(true));
+    assert!(phone.0.type_text("Password", PASSWORD));
+    assert!(phone.0.tap("Make new keys"));
+    phone.see("With a recovery key");
 }
 
 #[test]
 fn notifies_of_a_message_and_opens_its_room() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        assert!(phone.0.back());
-        friend.say(&room, "Are you there?");
-        let notified = |app: &Headless| {
-            let calls = app.native_calls();
-            calls.into_iter().find(|call| {
-                call.starts_with("Notifications.show") && call.contains("Are you there?")
-            })
-        };
-        phone.wait("the notification", |app| notified(app).is_some());
+    let (phone, friend, room) = chatting();
+    assert!(phone.0.back());
+    friend.say(&room, "Are you there?");
+    let notified = |app: &Headless| {
+        let calls = app.native_calls();
+        calls
+            .into_iter()
+            .find(|call| call.starts_with("Notifications.show") && call.contains("Are you there?"))
+    };
+    phone.wait("the notification", |app| notified(app).is_some());
 
-        let link = notified(&phone.0).unwrap();
-        let link = link
-            .split_once("\"link\":\"")
-            .unwrap()
-            .1
-            .split('"')
-            .next()
-            .unwrap()
-            .to_owned();
-        assert!(phone.0.open_link(&link));
-        phone.see("Are you there?");
-        assert_eq!(phone.0.address(), link);
-    });
+    let link = notified(&phone.0).unwrap();
+    let link = link
+        .split_once("\"link\":\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(phone.0.open_link(&link));
+    phone.see("Are you there?");
+    assert_eq!(phone.0.address(), link);
 }
 
 #[test]
 fn a_call_gets_what_it_needs_of_the_room() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        // The friend is in a call.
-        let (user, device) = (
-            friend.client.user_id().unwrap(),
-            friend.client.device_id().unwrap(),
-        );
-        let member = serde_json::json!({
-            "application": "m.call", "call_id": "", "scope": "m.room", "device_id": device,
-            "expires": 14_400_000,
-            "focus_active": { "type": "livekit", "focus_selection": "oldest_membership" },
-            "foci_preferred": [],
-        });
-        let key = format!("_{user}_{device}");
-        TOKIO.block_on(async {
-            let kind = "org.matrix.msc3401.call.member";
-            room.send_state_event_raw(kind, &key, member).await.unwrap();
-        });
-        phone.see("A call is going on");
-        // Only for two people.
-        phone.wait("the button for a voice call", |app| {
-            app.header_actions().contains(&"Voice call".to_owned())
-        });
-        assert!(phone.0.tap("Join"));
-
-        // The test plays Element Call, and is asked what it wants.
-        let page =
-            |app: &Headless| Some(app.native_data("WebView")?["source"].as_str()?.to_owned());
-        phone.wait("the page of the call", |app| page(app).is_some());
-        let address = page(&phone.0).unwrap();
-        assert!(address.contains("intent=join_existing_dm"));
-        assert!(address.contains("perParticipantE2EE=true"));
-        let widget = address.split_once("widgetId=").unwrap().1;
-        let hello = serde_json::json!({
-            "api": "fromWidget", "widgetId": widget.split('&').next(), "requestId": "1",
-            "action": "content_loaded", "data": {},
-        });
-        assert!(phone.0.web_message(&hello.to_string()));
-        phone.wait("the question", |app| {
-            let calls = app.native_calls();
-            calls
-                .iter()
-                .any(|call| call.contains("toWidget") && call.contains("capabilities"))
-        });
-        let close = r#"{"api":"fromWidget","widgetId":"","requestId":"1","action":"io.element.close","data":{}}"#;
-        assert!(phone.0.web_message(close));
-        phone.see("A call is going on");
+    let (phone, friend, room) = chatting();
+    // The friend is in a call.
+    let (user, device) = (
+        friend.client.user_id().unwrap(),
+        friend.client.device_id().unwrap(),
+    );
+    let member = serde_json::json!({
+        "application": "m.call", "call_id": "", "scope": "m.room", "device_id": device,
+        "expires": 14_400_000,
+        "focus_active": { "type": "livekit", "focus_selection": "oldest_membership" },
+        "foci_preferred": [],
     });
+    let key = format!("_{user}_{device}");
+    TOKIO.block_on(async {
+        let kind = "org.matrix.msc3401.call.member";
+        room.send_state_event_raw(kind, &key, member).await.unwrap();
+    });
+    phone.see("A call is going on");
+    // Only for two people.
+    phone.wait("the button for a voice call", |app| {
+        app.header_actions().contains(&"Voice call".to_owned())
+    });
+    assert!(phone.0.tap("Join"));
+
+    // The test plays Element Call, and is asked what it wants.
+    let page = |app: &Headless| Some(app.native_data("WebView")?["source"].as_str()?.to_owned());
+    phone.wait("the page of the call", |app| page(app).is_some());
+    let address = page(&phone.0).unwrap();
+    assert!(address.contains("intent=join_existing_dm"));
+    assert!(address.contains("perParticipantE2EE=true"));
+    let widget = address.split_once("widgetId=").unwrap().1;
+    let hello = serde_json::json!({
+        "api": "fromWidget", "widgetId": widget.split('&').next(), "requestId": "1",
+        "action": "content_loaded", "data": {},
+    });
+    assert!(phone.0.web_message(&hello.to_string()));
+    phone.wait("the question", |app| {
+        let calls = app.native_calls();
+        calls
+            .iter()
+            .any(|call| call.contains("toWidget") && call.contains("capabilities"))
+    });
+    let close = r#"{"api":"fromWidget","widgetId":"","requestId":"1","action":"io.element.close","data":{}}"#;
+    assert!(phone.0.web_message(close));
+    phone.see("A call is going on");
 }
 
 #[test]
 fn formats_mentions_threads_and_pins() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        // The list of members comes with the first look at the room.
-        phone.wait("the suggestion", |app| {
-            app.type_text("Message", "") && app.type_text("Message", "**Tea**, @friend-") && {
-                app.advance(100);
-                app.labels()
-                    .iter()
-                    .any(|label| label.starts_with("Mention friend-"))
-            }
-        });
-        let labels = phone.0.labels();
-        let mention = labels
-            .iter()
-            .find(|label| label.starts_with("Mention "))
-            .unwrap();
-        assert!(phone.0.tap(mention));
-        assert!(phone.0.click("Send"));
-        friend.hears(&room, &phone, "<strong>Tea</strong>");
-        friend.hears(&room, &phone, "https://matrix.to/#/@friend-");
-        friend.hears(&room, &phone, "m.mentions");
-        phone.wait("the message to be sent", |app| {
-            !app.texts().contains(&"sending".to_owned())
-        });
-
-        assert!(phone.0.choose("Pin"));
-        phone.wait("the pin", |_| {
-            room.pinned_event_ids()
-                .is_some_and(|pinned| pinned.len() == 1)
-        });
-
-        assert!(phone.0.choose("Reply in a thread"));
-        phone.wait("the field", |app| app.type_text("Message", "With milk"));
-        assert!(phone.0.click("Send"));
-        friend.hears(&room, &phone, "m.thread");
-        assert!(phone.0.back());
-        phone.wait("the way to the thread", |app| {
-            app.buttons().contains(&"1 reply in the thread".to_owned())
-        });
-
-        assert!(phone.0.click("About this room"));
-        phone.wait("the button", |app| app.click("Pinned messages"));
-        phone.see("Tea");
+    let (phone, friend, room) = chatting();
+    // The list of members comes with the first look at the room.
+    phone.wait("the suggestion", |app| {
+        app.type_text("Message", "") && app.type_text("Message", "**Tea**, @friend-") && {
+            app.advance(100);
+            app.labels()
+                .iter()
+                .any(|label| label.starts_with("Mention friend-"))
+        }
     });
+    let labels = phone.0.labels();
+    let mention = labels
+        .iter()
+        .find(|label| label.starts_with("Mention "))
+        .unwrap();
+    assert!(phone.0.tap(mention));
+    assert!(phone.0.click("Send"));
+    friend.hears(&room, &phone, "<strong>Tea</strong>");
+    friend.hears(&room, &phone, "https://matrix.to/#/@friend-");
+    friend.hears(&room, &phone, "m.mentions");
+    phone.wait("the message to be sent", |app| {
+        !app.texts().contains(&"sending".to_owned())
+    });
+
+    assert!(phone.0.choose("Pin"));
+    phone.wait("the pin", |_| {
+        room.pinned_event_ids()
+            .is_some_and(|pinned| pinned.len() == 1)
+    });
+
+    assert!(phone.0.choose("Reply in a thread"));
+    phone.wait("the field", |app| app.type_text("Message", "With milk"));
+    assert!(phone.0.click("Send"));
+    friend.hears(&room, &phone, "m.thread");
+    assert!(phone.0.back());
+    phone.wait("the way to the thread", |app| {
+        app.buttons().contains(&"1 reply in the thread".to_owned())
+    });
+
+    assert!(phone.0.click("About this room"));
+    phone.wait("the button", |app| app.click("Pinned messages"));
+    phone.see("Tea");
 }
 
 #[test]
 fn a_poll_with_a_vote() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        assert!(phone.0.choose("Poll"));
-        assert!(phone.0.type_text("Question", "Tea or milk?"));
-        assert!(phone.0.type_text("Answer 1", "Tea"));
-        assert!(phone.0.type_text("Answer 2", "Milk"));
-        assert!(phone.0.tap("Ask"));
-        phone.see("Tea or milk?");
-        friend.hears(&room, &phone, "Tea or milk?");
-        phone.wait("the poll to be sent", |app| {
-            !app.texts().contains(&"sending".to_owned())
-        });
-        assert!(phone.0.tap("Tea"));
-        phone.see("1 votes");
-        // The rights of the room name this kind of event too, so look for its content.
-        friend.hears(&room, &phone, "poll.response\":{\"answers");
-        phone.wait("the end", |app| app.click("End the poll"));
-        assert!(phone.0.answer_dialog(true));
-        phone.see("Ended");
+    let (phone, friend, room) = chatting();
+    assert!(phone.0.choose("Poll"));
+    assert!(phone.0.type_text("Question", "Tea or milk?"));
+    assert!(phone.0.type_text("Answer 1", "Tea"));
+    assert!(phone.0.type_text("Answer 2", "Milk"));
+    assert!(phone.0.tap("Ask"));
+    phone.see("Tea or milk?");
+    friend.hears(&room, &phone, "Tea or milk?");
+    phone.wait("the poll to be sent", |app| {
+        !app.texts().contains(&"sending".to_owned())
     });
+    assert!(phone.0.tap("Tea"));
+    phone.see("1 votes");
+    // The rights of the room name this kind of event too, so look for its content.
+    friend.hears(&room, &phone, "poll.response\":{\"answers");
+    phone.wait("the end", |app| app.click("End the poll"));
+    assert!(phone.0.answer_dialog(true));
+    phone.see("Ended");
 }
 
 #[test]
 fn finds_an_encrypted_message() {
-    on_a_phone(|| {
-        let (phone, friend, room) = chatting();
-        friend.say(&room, "The key is under the flowerpot");
-        phone.see("flowerpot");
-        assert!(phone.0.click("About this room"));
-        phone.wait("the button", |app| app.click("Search"));
-        phone.wait("the hit", |app| {
-            app.type_text("Search messages", "")
-                && app.type_text("Search messages", "flowerpot")
-                && {
-                    app.advance(500);
-                    std::thread::sleep(Duration::from_millis(200));
-                    app.advance(100);
-                    app.texts()
-                        .iter()
-                        .any(|text| text.contains("under the flowerpot"))
-                }
-        });
-        assert!(phone.0.tap("The key is under the flowerpot"));
-        phone.see("The key is under the flowerpot");
+    let (phone, friend, room) = chatting();
+    friend.say(&room, "The key is under the flowerpot");
+    phone.see("flowerpot");
+    assert!(phone.0.click("About this room"));
+    phone.wait("the button", |app| app.click("Search"));
+    phone.wait("the hit", |app| {
+        app.type_text("Search messages", "") && app.type_text("Search messages", "flowerpot") && {
+            app.advance(500);
+            std::thread::sleep(Duration::from_millis(200));
+            app.advance(100);
+            app.texts()
+                .iter()
+                .any(|text| text.contains("under the flowerpot"))
+        }
     });
+    assert!(phone.0.tap("The key is under the flowerpot"));
+    phone.see("The key is under the flowerpot");
 }
 
 #[test]
 fn looks_after_a_room() {
-    on_a_phone(|| {
-        let (phone, _friend, room) = chatting();
-        assert!(phone.0.click("About this room"));
-        phone.wait("the rights", |app| app.click("Who can join and read"));
-        assert!(phone.0.choose("Anybody can ask to join"));
-        assert!(phone.0.tap("Save"));
-        phone.wait("the rule", |_| {
-            matches!(
-                room.join_rule(),
-                Some(matrix_sdk::ruma::room::JoinRule::Knock)
-            )
-        });
-        phone.wait("the way back", |app| {
-            app.buttons().contains(&"Leave the room".to_owned())
-        });
+    let (phone, _friend, room) = chatting();
+    assert!(phone.0.click("About this room"));
+    phone.wait("the rights", |app| app.click("Who can join and read"));
+    assert!(phone.0.choose("Anybody can ask to join"));
+    assert!(phone.0.tap("Save"));
+    phone.wait("the rule", |_| {
+        matches!(
+            room.join_rule(),
+            Some(matrix_sdk::ruma::room::JoinRule::Knock)
+        )
+    });
+    phone.wait("the way back", |app| {
+        app.buttons().contains(&"Leave the room".to_owned())
+    });
 
-        // A third person asks, and is let in.
-        let guest = Friend::new();
-        let id = room.room_id().to_owned();
-        TOKIO
-            .block_on(guest.client.knock(id.clone().into(), None, Vec::new()))
-            .unwrap();
-        phone.see("Asks to join");
-        assert!(phone.0.choose("Let them in"));
-        phone.wait("the invitation", |_| {
-            !guest.client.invited_rooms().is_empty()
-        });
+    // A third person asks, and is let in.
+    let guest = Friend::new();
+    let id = room.room_id().to_owned();
+    TOKIO
+        .block_on(guest.client.knock(id.clone().into(), None, Vec::new()))
+        .unwrap();
+    phone.see("Asks to join");
+    assert!(phone.0.choose("Let them in"));
+    phone.wait("the invitation", |_| {
+        !guest.client.invited_rooms().is_empty()
     });
 }
 
 #[test]
 fn makes_a_space_and_sorts_the_rooms() {
-    on_a_phone(|| {
-        let (phone, ..) = chatting();
-        assert!(phone.0.back());
-        assert!(phone.0.click("New chat"));
-        assert!(phone.0.click("Create a space"));
-        assert!(phone.0.type_text("Name", "Family"));
-        assert!(phone.0.tap("Create the space"));
-        phone.wait("the space in the menu", |app| app.choose("Family"));
-        phone.see("Nothing here");
+    let (phone, ..) = chatting();
+    assert!(phone.0.back());
+    assert!(phone.0.click("New chat"));
+    assert!(phone.0.click("Create a space"));
+    assert!(phone.0.type_text("Name", "Family"));
+    assert!(phone.0.tap("Create the space"));
+    phone.wait("the space in the menu", |app| app.choose("Family"));
+    phone.see("Nothing here");
 
-        assert!(phone.0.choose("All rooms"));
-        phone.see("Friend".to_lowercase().as_str());
-        assert!(phone.0.choose("Favourite"));
-        assert!(phone.0.choose("Favourites"));
-        phone.see("friend-");
-        assert!(phone.0.choose("Low priority"));
-    });
+    assert!(phone.0.choose("All rooms"));
+    phone.see("Friend".to_lowercase().as_str());
+    assert!(phone.0.choose("Favourite"));
+    assert!(phone.0.choose("Favourites"));
+    phone.see("friend-");
+    assert!(phone.0.choose("Low priority"));
 }
 
 #[test]
 fn looks_after_the_account() {
-    on_a_phone(|| {
-        let me = Friend::new();
-        let phone = Phone::sign_in(&me.name, PASSWORD);
-        phone.see("No rooms yet");
-        assert!(phone.0.click("Accounts"));
-        phone.wait("the settings", |app| app.click("Settings"));
-        phone.wait("the name", |app| app.type_text("Your name", "Ada"));
-        assert!(phone.0.tap("Save the name"));
-        phone.wait("the new name on the server", |_| {
-            let name = TOKIO.block_on(me.client.account().get_display_name());
-            name.unwrap().as_deref() == Some("Ada")
-        });
-
-        // The other session of the same account is ended from here.
-        phone.wait("the button", |app| app.tap("Devices"));
-        phone.see("this device");
-        let other = me.client.device_id().unwrap().to_string();
-        let texts = phone.0.texts();
-        assert!(
-            texts.iter().any(|text| text.contains("onfirmed")),
-            "{texts:?}"
-        );
-        assert!(phone.0.tap(&other));
-        assert!(phone.0.type_text("Your password", PASSWORD));
-        assert!(phone.0.click("Sign it out"));
-        phone.wait("one device", |app| !app.texts().contains(&other));
-
-        assert!(phone.0.back());
-        phone.wait("the button", |app| app.tap("Change the password"));
-        assert!(phone.0.type_text("The password you have", PASSWORD));
-        assert!(phone.0.type_text("A new password", "another-dev-password"));
-        assert!(phone.0.tap("Change the password"));
-        phone.see("Devices");
-
-        phone.wait("the button", |app| app.tap("Notifications"));
-        assert!(phone.0.type_text("A word", "tea"));
-        assert!(phone.0.tap("Add the word"));
-        phone.see("tea");
-        assert_eq!(phone.0.errors(), Vec::<String>::new());
+    let me = Friend::new();
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("No rooms yet");
+    assert!(phone.0.click("Accounts"));
+    phone.wait("the settings", |app| app.click("Settings"));
+    phone.wait("the name", |app| app.type_text("Your name", "Ada"));
+    assert!(phone.0.tap("Save the name"));
+    phone.wait("the new name on the server", |_| {
+        let name = TOKIO.block_on(me.client.account().get_display_name());
+        name.unwrap().as_deref() == Some("Ada")
     });
+
+    // The other session of the same account is ended from here.
+    phone.wait("the button", |app| app.tap("Devices"));
+    phone.see("this device");
+    let other = me.client.device_id().unwrap().to_string();
+    let texts = phone.0.texts();
+    assert!(
+        texts.iter().any(|text| text.contains("onfirmed")),
+        "{texts:?}"
+    );
+    assert!(phone.0.tap(&other));
+    assert!(phone.0.type_text("Your password", PASSWORD));
+    assert!(phone.0.click("Sign it out"));
+    phone.wait("one device", |app| !app.texts().contains(&other));
+
+    assert!(phone.0.back());
+    phone.wait("the button", |app| app.tap("Change the password"));
+    assert!(phone.0.type_text("The password you have", PASSWORD));
+    assert!(phone.0.type_text("A new password", "another-dev-password"));
+    assert!(phone.0.tap("Change the password"));
+    phone.see("Devices");
+
+    phone.wait("the button", |app| app.tap("Notifications"));
+    assert!(phone.0.type_text("A word", "tea"));
+    assert!(phone.0.tap("Add the word"));
+    phone.see("tea");
+    assert_eq!(phone.0.errors(), Vec::<String>::new());
 }

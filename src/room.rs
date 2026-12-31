@@ -14,6 +14,7 @@ use matrix_sdk::{
         },
     },
 };
+use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem, TimelineItemKind,
     TimelineReadReceiptTracking, VirtualTimelineItem, default_event_filter,
@@ -33,7 +34,6 @@ use crate::{
     media::Avatar,
     message::{Aside, Message},
     notifications, rooms,
-    rows::Rows,
     ui::{Fixed, MainButton, Notice, Waiting, size, space},
 };
 
@@ -325,7 +325,7 @@ fn Moved(account: Account, room: Room) -> impl IntoView {
 #[component]
 fn Conversation(account: Account, room: Room, focus: Focus) -> impl IntoView {
     let chat = signal(Load::<Chat>::Loading);
-    let items = Rows::<Item>::new();
+    let items = signal(Vector::<Item>::new());
     let draft = signal(Draft::default());
     let busy = signal(false);
     spawn(async move {
@@ -383,7 +383,7 @@ async fn follow(
     room: Room,
     focus: Focus,
     chat: Signal<Load<Chat>>,
-    items: Rows<Item>,
+    items: Signal<Vector<Item>>,
     (draft, busy): (Signal<Draft>, Signal<bool>),
 ) -> Result<(), Error> {
     // Sliding sync sends more of the rooms that are open.
@@ -438,7 +438,7 @@ async fn follow(
 }
 
 #[component]
-fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
+fn Messages(chat: Chat, items: Signal<Vector<Item>>) -> impl IntoView {
     let loading = signal(false);
     let timeline = stored(chat.timeline.clone());
     let begins = memo(move || {
@@ -512,7 +512,7 @@ fn Messages(chat: Chat, items: Rows<Item>) -> impl IntoView {
             stick_to_end: true,
             separators: false,
             row_padding: 0,
-            count: move || items.count(),
+            count: move || items.with(Vector::len),
             row: move |index: Signal<usize>| {
                 effect(move || {
                     if index.get() == 0 {
