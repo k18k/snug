@@ -1,5 +1,11 @@
+// The types of matrix-sdk are nested deeply: tokio::spawn needs more steps to see that they are Send.
+#![recursion_limit = "256"]
+
 pub mod matrix;
 
+use std::sync::LazyLock;
+
+use tokio::{runtime::Runtime, sync::watch};
 use uxide::prelude::*;
 
 #[derive(Clone, PartialEq)]
@@ -9,7 +15,8 @@ enum Session {
     Failed(String),
 }
 
-async fn run_session(session: Signal<Session>) -> Result<(), matrix::Error> {
+/// Runs on tokio's threads, so it never holds up the screen. Each change goes to `updates`.
+async fn run_session(updates: &watch::Sender<Session>) -> Result<(), matrix::Error> {
     let client = matrix::sign_in("http://localhost:8008", "admin", "admin").await?;
     let user_id = client
         .user_id()
@@ -17,7 +24,7 @@ async fn run_session(session: Signal<Session>) -> Result<(), matrix::Error> {
         .to_string();
     loop {
         let rooms = matrix::next_room_names(&client).await?;
-        session.set(Session::SignedIn {
+        updates.send_replace(Session::SignedIn {
             user_id: user_id.clone(),
             rooms,
         });
@@ -27,9 +34,18 @@ async fn run_session(session: Signal<Session>) -> Result<(), matrix::Error> {
 #[component]
 fn App() -> impl IntoView {
     let session = signal(Session::SigningIn);
+    let (updates, mut latest) = watch::channel(Session::SigningIn);
+
+    let in_background = TOKIO.spawn(async move {
+        if let Err(error) = run_session(&updates).await {
+            updates.send_replace(Session::Failed(error.to_string()));
+        }
+    });
+    uxide::on_cleanup(move || in_background.abort());
+
     uxide::spawn(async move {
-        if let Err(error) = run_session(session).await {
-            session.set(Session::Failed(error.to_string()));
+        while latest.changed().await.is_ok() {
+            session.set(latest.borrow_and_update().clone());
         }
     });
 
@@ -55,20 +71,23 @@ fn App() -> impl IntoView {
     }
 }
 
-struct Tokio(tokio::runtime::Runtime);
+/// The threads for everything that waits for the network.
+static TOKIO: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().expect("tokio could not start"));
+
+struct Tokio;
 
 impl uxide::Runtime for Tokio {
     fn enter(&self, run: &mut dyn FnMut()) {
-        let _inside = self.0.enter();
+        let _inside = TOKIO.enter();
         run();
     }
     fn background(&self, work: Box<dyn FnOnce() + Send>) {
-        self.0.spawn_blocking(work);
+        TOKIO.spawn_blocking(work);
     }
 }
 
 #[uxide::main]
 fn main() {
-    uxide::set_runtime(Tokio(tokio::runtime::Runtime::new().unwrap()));
+    uxide::set_runtime(Tokio);
     uxide::launch(App);
 }
