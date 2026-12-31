@@ -14,23 +14,17 @@ been simplified. "Verified" below says what was really tried, and where.
 | 6 | Encryption: device verification, cross-signing, key backup, recovery | done |
 | 7 | Notifications while the app runs; push is prepared, but needs a gateway | done, without push |
 | 8 | Voice and video calls | done, against local servers |
-| 9 | Messages like Element Web | next |
-| 10 | Rooms and spaces like Element Web | planned |
-| 11 | Account and settings like Element Web | planned |
+| 9 | Messages like Element Web: formatted text, mentions, threads, polls, voice messages, videos, places, forwarding, any reaction, earlier versions, pins, links, reports, search, captions, what a link is about | done |
+| 10 | Rooms and spaces like Element Web: spaces, favourites, roles, bans, who may join and read, address, picture, files, upgraded rooms, public rooms of other servers | done |
+| 11 | Account and settings like Element Web: name, picture, devices, notification rules and words, ignored people, password, closing, keys as a file | done |
 
-## What Element Web has and Snug does not yet
+## What Element Web has and Snug does not
 
-The aim is that nothing is missing, and several accounts on top.
-
-- **Messages (9):** formatted text (bold, lists, quotes, code, links), mentions with suggestions, threads,
-  polls, voice messages, playing videos and sounds, places, forwarding, any emoji as a reaction, the
-  history of edits, pinned messages, links to messages, reporting, stickers, searching in messages.
-- **Rooms (10):** spaces, favourites and low priority, roles and rights, banning, picture and address of a
-  room, who may join and read, asking to join, public rooms of other servers, muting, marking as unread,
-  the files of a room, upgraded rooms.
-- **Account (11):** own name and picture, devices and ending their sessions, notification rules and
-  keywords, ignored people, changing the password, closing the account, exporting and importing keys,
-  signing in with a QR code.
+- **Signing in with a QR code**, and showing one for another device. The SDK can do it; no test server here offers it.
+- **Sending stickers.** Element takes them from an integration server; those of others are shown.
+- **Commands that begin with `/`**, whether somebody is online, and widgets of a room other than calls.
+- **A place that follows somebody** (live location) is named, not shown.
+- **Several joins in a row** each have a line; Element folds them into one.
 
 ## What was verified
 
@@ -74,23 +68,33 @@ Not tried: more than two people, a real phone, a call with the screen off or the
 need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so. A call does not
 ring on a phone where the app is closed: that needs push.
 
-**Size.** Release builds went from 102.9 to 35.9 MB on iOS before symbols are taken out, and from 187 to
-74 MB on Android with three processors in one file; one processor needs 25 MB (31 December 2026).
+**Size.** Release: 30 MB on iOS, and 34 MB on Android for one processor. While developing: 58 and 62 MB
+(31 December 2026).
 
-**Known gaps.** Without sliding sync, classic sync is used, but no test server lacks it, so that was not tried. Threads are shown as plain replies. Formatted text (bold, lists, links) is shown as
-the plain text that every message carries too. Videos and sounds are named, not played. Spaces are
-left out of the list. When the server ends a session, the account and its keys are removed here.
+**9 to 11. Messages, rooms, account.** Without a device, against the test server and with a second person:
+formatted text both ways, mentions, a thread, pins, a poll with a vote, finding an encrypted message, a
+picture with its caption, what a link is about, the public rooms of a server, a room's rule for joining
+and a person who asks, roles, a ban, a space with a room, favourites, name, devices, notification
+words, the keys as a file, and the password. On the simulator and the emulator, light and dark:
+formatted text, a poll, the page of a room, who may join, the settings, devices and notifications. A
+long chat was opened 24 times on the simulator without a wrong row.
+Not tried: recording and playing sound and video by hand, sending a place, public rooms of a server
+that really is another one, and an upgraded room.
+
+**Known gaps.** Without sliding sync, classic sync is used, but no test server lacks it, so that was not tried. When the server ends a session, the account and its keys are removed here.
 
 ## Decisions
 
 - **Element Call is loaded, not shipped.** Its licence is the AGPL and that of Snug MIT or Apache, it
   would add about 20 MB, and web views give no camera to a page from a file. The address is
   `element_call` in uxide.toml; whoever publishes Snug can host the page themselves.
-- **One tap, one action.** Everything that asks the server goes through `action::run`.
+- **One tap, one action.** What asks the server goes through `action::run`, which says what went wrong and
+  keeps two buttons of a screen from running at the same time.
+- **No previews of links in encrypted rooms.** The server looks at the page, so it would learn of the link.
 - **matrix-sdk-ui does the work.** `SyncService` syncs, `RoomListService` sorts and filters the
   rooms, `Timeline` builds the messages. The screens read the types of the SDK directly; there are
   no copies of them in Snug.
 - **Newest first, by what the server says.** Sign-in: OAuth, then SSO, then password. Sync:
   sliding sync, then classic sync.
-- **The browser of the system signs in**, and comes back over the link
-  `io.github.k18k.snug:///signed-in`.
+- **The browser of the system signs in**, in a window over the app, and comes back to
+  `io.github.k18k.snug:/signed-in`.

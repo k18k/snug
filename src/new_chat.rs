@@ -37,7 +37,10 @@ pub fn NewChat(account: Account) -> impl IntoView {
             let client = account.get().client;
             match address {
                 Address::Person(user) => room::direct(&client, &user).await,
-                Address::Room(room) => Ok(client.join_room_by_id_or_alias(&room, &[]).await?),
+                Address::Room(room, server) => {
+                    let servers: Vec<_> = server.into_iter().collect();
+                    Ok(client.join_room_by_id_or_alias(&room, &servers).await?)
+                }
             }
         })
     };

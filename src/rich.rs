@@ -189,6 +189,16 @@ fn blocks(body: &str, html: Option<&str>) -> Vec<Block> {
     writer.finish()
 }
 
+/// The first page that a text leads to. Links to people and rooms are none.
+pub fn first_page(body: &str, html: Option<&str>) -> Option<String> {
+    let blocks = blocks(body, html);
+    let mut looks = blocks.into_iter().flat_map(|block| block.parts);
+    looks.find_map(|(_, look)| {
+        look.link
+            .filter(|link| link.starts_with("http") && !link.starts_with("https://matrix.to/"))
+    })
+}
+
 fn span((text, look): (String, Look)) -> Span {
     let mut span = Span::new(text);
     if look.bold {
@@ -393,6 +403,12 @@ mod tests {
             .filter_map(|(_, look)| look.link.clone())
             .collect();
         assert_eq!(links, ["https://matrix.org/try"]);
+        let person = "https://matrix.to/#/@ada:example.org";
+        let text = format!("{person} and https://matrix.org/try");
+        assert_eq!(
+            first_page(&text, None).as_deref(),
+            Some("https://matrix.org/try")
+        );
     }
 
     #[test]

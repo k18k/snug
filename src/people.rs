@@ -5,14 +5,14 @@ use std::rc::Rc;
 use matrix_sdk::{
     Client,
     room_directory_search::RoomDirectorySearch,
-    ruma::{OwnedMxcUri, OwnedRoomOrAliasId, OwnedUserId},
+    ruma::{OwnedMxcUri, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId},
 };
 use uxide::prelude::*;
 
 use crate::{
     error::{Error, explain},
     media::Avatar,
-    ui::{Note, SearchField, size, space},
+    ui::{Field, FieldKind, Note, SearchField, size, space},
 };
 
 const MOST: u32 = 20;
@@ -20,7 +20,8 @@ const MOST: u32 = 20;
 #[derive(Clone, PartialEq)]
 pub enum Address {
     Person(OwnedUserId),
-    Room(OwnedRoomOrAliasId),
+    /// With the server that knows it.
+    Room(OwnedRoomOrAliasId, Option<OwnedServerName>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -54,16 +55,20 @@ pub fn Finder(client: Client, scope: Scope, on_pick: Pick) -> impl IntoView {
     let words = signal(String::new());
     let found = signal(Load::Ready(Vec::<Found>::new()));
     let (client, on_pick) = (stored(client), stored(on_pick));
+    let elsewhere = signal(false);
+    let server = signal(String::new());
     effect(move || {
-        let wanted = words.get();
+        let wanted = (words.get(), server.get());
         spawn(async move {
             // Not for every letter.
             sleep(300).await;
-            if words.get_untracked() != wanted {
+            let now = || (words.get_untracked(), server.get_untracked());
+            if now() != wanted {
                 return;
             }
-            let result = find(&client.get(), wanted.trim(), scope).await;
-            if words.get_untracked() == wanted {
+            let place = OwnedServerName::try_from(wanted.1.trim()).ok();
+            let result = find(&client.get(), wanted.0.trim(), scope, place).await;
+            if now() == wanted {
                 found.set(result.map_or_else(|error| Load::Failed(explain(&error)), Load::Ready));
             }
         });
@@ -76,9 +81,23 @@ pub fn Finder(client: Client, scope: Scope, on_pick: Pick) -> impl IntoView {
         View {
             gap: space::S,
             SearchField { label: label, value: words }
+            if scope == Scope::PeopleAndRooms {
+                if elsewhere.get() {
+                    Field {
+                        label: "Server with public rooms, such as matrix.org",
+                        value: server,
+                        kind: FieldKind::Address,
+                    }
+                } else {
+                    Button {
+                        on_click: move || elsewhere.set(true),
+                        "Public rooms of another server"
+                    }
+                }
+            }
             match found.get() {
                 Load::Ready(found) if found.is_empty() => {
-                    if !words.with(String::is_empty) {
+                    if !words.with(String::is_empty) || !server.with(String::is_empty) {
                         Note {
                             text:
                                 "Nothing found. A full address always works, such as @name:server.",
@@ -108,12 +127,26 @@ pub fn Finder(client: Client, scope: Scope, on_pick: Pick) -> impl IntoView {
     }
 }
 
-async fn find(client: &Client, words: &str, scope: Scope) -> Result<Vec<Found>, Error> {
+/// `server` is another one than that of the user, whose public rooms are wanted.
+async fn find(
+    client: &Client,
+    words: &str,
+    scope: Scope,
+    server: Option<OwnedServerName>,
+) -> Result<Vec<Found>, Error> {
     let mut found = Vec::new();
-    if words.is_empty() {
+    if words.is_empty() && server.is_none() {
         return Ok(found);
     }
-    for user in client.search_users(words, MOST.into()).await?.results {
+    // The people come from the own server only.
+    let limit = if server.is_none() { MOST } else { 0 };
+    let people = async {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        Ok::<_, Error>(client.search_users(words, limit.into()).await?.results)
+    };
+    for user in people.await? {
         found.push(Found {
             name: user
                 .display_name
@@ -126,7 +159,11 @@ async fn find(client: &Client, words: &str, scope: Scope) -> Result<Vec<Found>, 
     if scope == Scope::PeopleAndRooms {
         let mut directory = RoomDirectorySearch::new(client.clone());
         directory
-            .search(Some(words.trim_start_matches('#').to_owned()), MOST, None)
+            .search(
+                Some(words.trim_start_matches('#').to_owned()).filter(|words| !words.is_empty()),
+                MOST,
+                server.clone(),
+            )
             .await?;
         for room in directory.results().0 {
             let address = room
@@ -141,7 +178,7 @@ async fn find(client: &Client, words: &str, scope: Scope) -> Result<Vec<Found>, 
                     .topic
                     .unwrap_or_else(|| format!("{} people", room.joined_members)),
                 picture: room.avatar_url,
-                address: Address::Room(address),
+                address: Address::Room(address, server.clone()),
             });
         }
     }
@@ -151,7 +188,7 @@ async fn find(client: &Client, words: &str, scope: Scope) -> Result<Vec<Found>, 
         OwnedRoomOrAliasId::try_from(words),
     ) {
         (Ok(user), _) => Some(Address::Person(user)),
-        (_, Ok(room)) if scope == Scope::PeopleAndRooms => Some(Address::Room(room)),
+        (_, Ok(room)) if scope == Scope::PeopleAndRooms => Some(Address::Room(room, None)),
         _ => None,
     };
     if let Some(address) = typed.filter(|typed| !found.iter().any(|found| found.address == *typed))

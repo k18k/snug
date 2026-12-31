@@ -19,6 +19,7 @@ mod new_chat;
 mod notifications;
 mod people;
 mod poll;
+mod preview;
 mod profile;
 mod rich;
 mod room;

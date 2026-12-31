@@ -125,7 +125,8 @@ mod tests {
         }
         sign_in(&app, "admin", "admin").await;
         sleep(5_000).await; // the phone asks about notifications
-        app.type_into("Search rooms", "Rust").await;
+        // Not the whole name: the field would be the first thing with that text.
+        app.type_into("Search rooms", "Rus").await;
         sleep(1_000).await;
         hide_keyboard();
         app.tap("Rust").await;

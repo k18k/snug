@@ -7,7 +7,10 @@ use matrix_sdk::{
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo},
     reqwest::Url,
     room::edit::EditedContent,
-    ruma::{OwnedEventId, OwnedUserId, UInt, events::room::message::RoomMessageEventContent},
+    ruma::{
+        OwnedEventId, OwnedUserId, UInt,
+        events::room::message::{RoomMessageEventContent, TextMessageEventContent},
+    },
 };
 use matrix_sdk_ui::timeline::{AttachmentConfig, TimelineEventItemId};
 use uxide::{
@@ -105,9 +108,25 @@ pub fn Composer(chat: Chat) -> impl IntoView {
             }
         });
     };
+    // What is written, and the message that is answered, go along.
     let attach = move |file: PickedFile| {
+        let kind = draft.get();
+        let (words, answers) = match &kind {
+            Draft::Edit { .. } => (String::new(), None),
+            Draft::New => (text.get(), None),
+            Draft::Reply { event_id, .. } => (text.get(), Some(event_id.clone())),
+        };
+        if !matches!(kind, Draft::Edit { .. }) {
+            batch(|| {
+                text.set(String::new());
+                draft.set(Draft::New);
+            });
+        }
         spawn(async move {
-            if let Err(error) = send_file(&chat.get(), file).await {
+            if let Err(error) = send_file(&chat.get(), file, &words, answers).await {
+                if text.with(String::is_empty) {
+                    text.set(words);
+                }
                 alert("The file was not sent", &explain(&error));
             }
         });
@@ -125,7 +144,7 @@ pub fn Composer(chat: Chat) -> impl IntoView {
                 // Others draw it; an even line stands for "not measured".
                 waveform: Some(vec![0.5; 30]),
             });
-            if let Err(error) = send_as(&chat.get(), file, info).await {
+            if let Err(error) = send_as(&chat.get(), file, info, "", None).await {
                 alert("The recording was not sent", &explain(&error));
             }
         });
@@ -259,7 +278,12 @@ fn Banner(title: String, text: String, on_close: Handler) -> impl IntoView {
 }
 
 /// Hands a file to the timeline, which encrypts and uploads it and shows how far it is.
-async fn send_file(chat: &Chat, file: PickedFile) -> Result<(), Error> {
+async fn send_file(
+    chat: &Chat,
+    file: PickedFile,
+    words: &str,
+    answers: Option<OwnedEventId>,
+) -> Result<(), Error> {
     let size = UInt::try_from(file.size).ok();
     let info = match imagesize::size(path(&file)?) {
         Ok(picture) => AttachmentInfo::Image(BaseImageInfo {
@@ -278,12 +302,21 @@ async fn send_file(chat: &Chat, file: PickedFile) -> Result<(), Error> {
         }),
         Err(_) => AttachmentInfo::File(BaseFileInfo { size }),
     };
-    send_as(chat, file, info).await
+    send_as(chat, file, info, words, answers).await
 }
 
-async fn send_as(chat: &Chat, file: PickedFile, info: AttachmentInfo) -> Result<(), Error> {
+async fn send_as(
+    chat: &Chat,
+    file: PickedFile,
+    info: AttachmentInfo,
+    words: &str,
+    answers: Option<OwnedEventId>,
+) -> Result<(), Error> {
+    let words = words.trim();
     let config = AttachmentConfig {
         info: Some(info),
+        caption: (!words.is_empty()).then(|| TextMessageEventContent::markdown(words)),
+        in_reply_to: answers,
         ..Default::default()
     };
     let sending = chat

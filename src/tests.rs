@@ -19,6 +19,7 @@ use matrix_sdk::{
         OwnedEventId, TransactionId, UserId,
         api::client::{
             account::register,
+            room::{Visibility, create_room},
             uiaa::{AuthData, RegistrationToken},
         },
         events::room::message::RoomMessageEventContent,
@@ -483,9 +484,35 @@ fn joins_a_public_room_and_starts_a_chat() {
 }
 
 #[test]
+fn finds_the_public_rooms_of_a_server_and_what_a_link_is_about() {
+    let (me, friend) = (Friend::new(), Friend::new());
+    let mut club = create_room::v3::Request::new();
+    club.name = Some(format!("Club of {}", friend.name));
+    club.visibility = Visibility::Public;
+    club.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    TOKIO.block_on(friend.client.create_room(club)).unwrap();
+    let phone = Phone::sign_in(&me.name, PASSWORD);
+    phone.see("No rooms yet");
+    assert!(phone.0.click("New chat"));
+    assert!(phone.0.click("Public rooms of another server"));
+    // The test server talks to no other, so it is asked about itself.
+    let server = "Server with public rooms, such as matrix.org";
+    assert!(phone.0.type_text(server, "localhost"));
+    phone.wait("the room", |app| {
+        app.click(&format!("Club of {}", friend.name))
+    });
+    phone.wait("the field", |app| {
+        app.type_text("Message", "Look: http://element-call:8080/")
+    });
+    assert!(phone.0.click("Send"));
+    phone.see("Element Call");
+}
+
+#[test]
 fn sends_a_picture() {
     let (phone, friend, room) = chatting();
     let picture = std::path::absolute("assets/icon.png").unwrap();
+    assert!(phone.0.type_text("Message", "Our **new** icon"));
     assert!(phone.0.choose("Photo"));
     let picked = serde_json::json!({
         "url": format!("file://{}", picture.display()), "name": "icon.png", "mime": "image/png",
@@ -498,6 +525,10 @@ fn sends_a_picture() {
             .any(|image| image.starts_with("file://"))
     });
     friend.hears(&room, &phone, "\"w\":1024");
+    friend.hears(&room, &phone, "\"body\":\"Our **new** icon\"");
+    // What was written has gone along.
+    phone.see("Our new icon");
+    assert!(!phone.0.click("Send"));
 }
 
 /// Somebody whose other device has a chat from before Snug, and Snug beside it, not confirmed yet.

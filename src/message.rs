@@ -4,7 +4,10 @@ use matrix_sdk::ruma::{
     OwnedEventId,
     events::room::{
         MediaSource,
-        message::{FormattedBody, ImageMessageEventContent, MessageFormat, MessageType},
+        message::{
+            FormattedBody, ImageMessageEventContent, MessageFormat, MessageType,
+            TextMessageEventContent,
+        },
     },
 };
 use matrix_sdk_ui::timeline::{
@@ -19,7 +22,8 @@ use crate::{
     media::{Avatar, Picture, share_media},
     menu::actions,
     poll::Poll,
-    rich::RichText,
+    preview::Preview,
+    rich::{self, RichText},
     room::{self, Chat, Focus},
     sound::{Film, PLAY, Sound},
     ui::{Fixed, INK, LIME, OWN, RADIUS, SOFT, size, space},
@@ -298,11 +302,7 @@ fn Said(chat: Chat, message: Fixed<MessageType>, text: String) -> impl IntoView 
     ux! {
         match Fixed(message.0.clone()) {
             Fixed(MessageType::Text(said)) => {
-                RichText {
-                    chat: chat.clone(),
-                    body: said.body.clone(),
-                    html: html(&said.formatted),
-                }
+                Words { chat: chat.clone(), said: said }
             }
             Fixed(MessageType::Notice(said)) => {
                 RichText {
@@ -402,6 +402,18 @@ fn Said(chat: Chat, message: Fixed<MessageType>, text: String) -> impl IntoView 
 }
 
 #[component]
+fn Words(chat: Chat, said: TextMessageEventContent) -> impl IntoView {
+    let link = page(&chat, &said);
+    let client = chat.account.client.clone();
+    ux! {
+        RichText { chat: chat, body: said.body.clone(), html: html(&said.formatted) }
+        if let Some(link) = link.clone() {
+            Preview { client: client.clone(), link: link }
+        }
+    }
+}
+
+#[component]
 fn Photo(chat: Chat, image: ImageMessageEventContent) -> impl IntoView {
     let caption = image.caption().map(|caption| {
         let html = image
@@ -425,6 +437,16 @@ fn Photo(chat: Chat, image: ImageMessageEventContent) -> impl IntoView {
 
 const PLACE: &str =
     "M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12Z M12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z";
+
+/// The page to say more about. In an encrypted room the server must not hear of it.
+fn page(chat: &Chat, said: &TextMessageEventContent) -> Option<String> {
+    let room = chat.timeline.room();
+    if !room.encryption_state().is_unknown() && !room.encryption_state().is_encrypted() {
+        rich::first_page(&said.body, html(&said.formatted).as_deref())
+    } else {
+        None
+    }
+}
 
 fn html(formatted: &Option<FormattedBody>) -> Option<String> {
     let formatted = formatted.as_ref()?;

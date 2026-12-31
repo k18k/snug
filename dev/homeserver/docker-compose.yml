@@ -30,6 +30,11 @@ x-settings: &settings
   TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND: '0'
   TUWUNEL_RATE_LIMITING__LOGIN__FAILED__PER_SECOND: '0'
 
+  # What pages are about: only the one of Element Call here, to try it. A real server must keep its
+  # list of private addresses that it does not ask.
+  TUWUNEL_URL_PREVIEW_DOMAIN_EXPLICIT_ALLOWLIST: '["element-call"]'
+  TUWUNEL_IP_RANGE_DENYLIST: '[]'
+
 services:
   homeserver:
     <<: *homeserver
