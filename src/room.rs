@@ -163,28 +163,42 @@ pub fn arrive(accounts: Accounts, user: &str, room: &str, kind: Option<Kind>) {
                 move || ux! { RoomScreen { account: account.clone(), room: shown.clone() } },
             );
             if let Some(kind) = kind {
-                call::open(room, kind);
+                call::answer(room, kind);
             }
         }
         Some((account, room)) => spawn(async move {
             accounts.show(&account).await;
             open(&account, &room);
             if let Some(kind) = kind {
-                call::open(room, kind);
+                call::answer(room, kind);
             }
         }),
-        // A tap on a notification has started the app, and the accounts are not open yet.
-        None if matches!(accounts.get(), Load::Loading) => {
+        // A tap on a notification has started the app: the accounts are not open yet, or have not heard
+        // of a new room.
+        None => {
             let (user, room) = (user.to_owned(), room.to_owned());
             spawn(async move {
-                while matches!(accounts.get(), Load::Loading) {
-                    sleep(50).await;
+                if is_there_soon(accounts, &user, &room).await {
+                    arrive(accounts, &user, &room, kind);
                 }
-                arrive(accounts, &user, &room, kind);
             });
         }
-        None => {}
     }
+}
+
+async fn is_there_soon(accounts: Accounts, user: &str, room: &str) -> bool {
+    let Ok(id) = OwnedRoomId::try_from(room) else {
+        return false;
+    };
+    for _ in 0..200 {
+        let list = accounts.list();
+        let account = list.iter().find(|account| account.user_id == user);
+        if account.is_some_and(|account| account.client.get_room(&id).is_some()) {
+            return true;
+        }
+        sleep(50).await;
+    }
+    false
 }
 
 #[component]

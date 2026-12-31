@@ -194,7 +194,7 @@ pub async fn called(id: String, event: RingEvent) {
     let _ = match event {
         RingEvent::Rings => watch(&id).await,
         RingEvent::Declined => decline(&id).await,
-        RingEvent::Answered | RingEvent::Ended => Ok(()),
+        RingEvent::Answered => Ok(()),
     };
 }
 

@@ -68,8 +68,7 @@ chat, over the LiveKit of dev/homeserver: picture both ways, sound published by 
 it). Without a device: that a running call is offered, and what Element Call is told.
 Not tried: more than two people, a real phone, a call that goes on with the screen off or the app in the background
 (the web view stops then), and `https://call.element.io`, which the app uses outside development. Calls
-need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so. A call does not
-ring on a phone where the app is closed: that needs push.
+need a homeserver with a MatrixRTC backend (LiveKit); without one Element Call says so.
 
 **Size.** Release: 30 MB on iOS, and 34 MB on Android for one processor. While developing: 58 and 62 MB
 (31 December 2026).

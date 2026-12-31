@@ -1002,7 +1002,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1396,7 +1396,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3458,7 +3458,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3989,7 +3989,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4654,7 +4654,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5164,7 +5164,7 @@ dependencies = [
 [[package]]
 name = "uxide"
 version = "0.10.1"
-source = "git+https://github.com/k18k/uxide?branch=wake-and-ring#0eeadfec6a1dfe3e98f58c32fc689444017f974d"
+source = "git+https://github.com/k18k/uxide?branch=wake-and-ring#8d2327b989114e9776dbeffe5befd73ac811e2af"
 dependencies = [
  "block2",
  "gtk4",
@@ -5193,7 +5193,7 @@ dependencies = [
 [[package]]
 name = "uxide-macros"
 version = "0.10.1"
-source = "git+https://github.com/k18k/uxide?branch=wake-and-ring#0eeadfec6a1dfe3e98f58c32fc689444017f974d"
+source = "git+https://github.com/k18k/uxide?branch=wake-and-ring#8d2327b989114e9776dbeffe5befd73ac811e2af"
 dependencies = [
  "proc-macro2",
  "quote",

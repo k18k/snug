@@ -136,23 +136,47 @@ pub fn is_open(room: &Room) -> bool {
 }
 
 pub fn open(room: Room, kind: Kind) {
+    show(room, kind, false);
+}
+
+/// The user has said yes to a call that rang, so nothing asks them again.
+pub fn answer(room: Room, kind: Kind) {
+    show(room, kind, true);
+}
+
+fn show(room: Room, kind: Kind, answered: bool) {
+    if is_open(&room) {
+        return;
+    }
     hide_keyboard();
     push(
         "Call",
-        move || ux! { Call { room: room.clone(), kind: kind } },
+        move || ux! { Call { room: room.clone(), kind: kind, answered: answered } },
     );
+}
+
+/// The app was behind while the phone rang, and has not heard of the call yet. Joining without knowing the
+/// others would ring at the caller instead.
+async fn see_the_caller(room: &Room) -> Result<(), Error> {
+    for _ in 0..100 {
+        if room.has_active_room_call() {
+            return Ok(());
+        }
+        sleep(100).await;
+    }
+    Err("Nobody is there any more.".into())
 }
 
 /// Leaving the screen leaves the call.
 #[component]
-fn Call(room: Room, kind: Kind) -> impl IntoView {
+fn Call(room: Room, kind: Kind, answered: bool) -> impl IntoView {
     keep_screen_on(true);
     OPEN.set(Some(room.room_id().to_owned()));
     uxide::on_cleanup(|| OPEN.set(None));
     let ready = signal(Load::<Fixed<(WidgetSettings, String)>>::Loading);
     let shown = stored(room.clone());
     spawn(async move {
-        ready.set(match prepare(&room, kind).await {
+        ready.set(match prepare(&room, kind, answered).await {
             Ok(call) => Load::Ready(Fixed(call)),
             Err(error) => Load::Failed(explain(&error)),
         });
@@ -223,7 +247,14 @@ fn ElementCall(room: Room, settings: WidgetSettings, address: String) -> impl In
 }
 
 /// The address of Element Call for this room, and what the driver has to know about it.
-async fn prepare(room: &Room, kind: Kind) -> Result<(WidgetSettings, String), Error> {
+async fn prepare(
+    room: &Room,
+    kind: Kind,
+    answered: bool,
+) -> Result<(WidgetSettings, String), Error> {
+    if answered {
+        see_the_caller(room).await?;
+    }
     let running = room.has_active_room_call();
     let direct = room.is_direct().await?;
     let intent = match (running, direct, kind) {
@@ -248,6 +279,7 @@ async fn prepare(room: &Room, kind: Kind) -> Result<(WidgetSettings, String), Er
         },
         VirtualElementCallWidgetConfig {
             intent: Some(intent),
+            skip_lobby: answered.then_some(true),
             ..Default::default()
         },
     )?;
