@@ -36,5 +36,8 @@ What Snug had to work around in Uxide 0.9, for fixing it upstream.
   has `action::run` for that.
 - [#206](https://github.com/k18k/uxide/issues/206) **Release builds are not made for size**, and an APK always has three processors. Snug sets
   `[profile.release]` in Cargo.toml and strips the app for iOS in uxide.toml.
+- [#207](https://github.com/k18k/uxide/issues/207) **`target` grows to more than 100 GB**: every platform, processor and variant has its own copies, and
+  Cargo deletes nothing. Snug keeps little debug information in `[profile.dev]`; when the disk is full, delete
+  `target/uxide/hot-build` and the folders of platforms that you do not use, or run `cargo clean`.
 - **A `WebView` cannot run a script before the page begins**, only when it is complete. Snug tries every 50 ms
   until the bridge to Element Call is in (src/call.rs).

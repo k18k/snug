@@ -4,7 +4,7 @@
 #[uxide::tests]
 mod tests {
     use uxide::{
-        prelude::{sleep, timestamp},
+        prelude::{hide_keyboard, sleep, timestamp},
         testing::Driver,
     };
 
@@ -116,5 +116,57 @@ mod tests {
             sleep(12_000).await;
             app.screenshot(picture).await;
         }
+    }
+
+    /// The screens that a new account can show by itself.
+    async fn settings(app: Driver) {
+        if app.headless().is_some() {
+            return;
+        }
+        sign_in(&app, "admin", "admin").await;
+        sleep(5_000).await; // the phone asks about notifications
+        app.type_into("Search rooms", "Rust").await;
+        sleep(1_000).await;
+        hide_keyboard();
+        app.tap("Rust").await;
+        app.see("Attach").await;
+        let sent = timestamp();
+        app.type_into("Message", &format!("**Bold**, _soft_ and `code` {sent}"))
+            .await;
+        app.tap("Send").await;
+        app.type_into("Message", "> quoted\n\n- one\n- two").await;
+        app.tap("Send").await;
+        app.see("quoted").await;
+        app.screenshot("formatted").await;
+        hide_keyboard();
+        sleep(1_000).await;
+        app.choose("Attach", "Poll").await;
+        app.type_into("Question", "Tea or milk?").await;
+        app.type_into("Answer 1", "Tea").await;
+        app.type_into("Answer 2", "Milk").await;
+        app.screenshot("new-poll").await;
+        app.tap("Ask").await;
+        app.see("0 votes").await;
+        app.screenshot("poll").await;
+        app.tap("About this room").await;
+        app.see("Search").await;
+        app.screenshot("about-room").await;
+        app.tap("Who can join and read").await;
+        app.see("Who can join").await;
+        app.screenshot("access").await;
+        app.back().await;
+        app.back().await;
+        app.back().await;
+        app.tap("Accounts").await;
+        app.tap("Settings").await;
+        app.see("Devices").await;
+        app.screenshot("settings").await;
+        app.tap("Devices").await;
+        app.see("this device").await;
+        app.screenshot("devices").await;
+        app.back().await;
+        app.tap("Notifications").await;
+        app.see("Words that always notify you").await;
+        app.screenshot("notifications").await;
     }
 }

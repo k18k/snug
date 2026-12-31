@@ -22,13 +22,23 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# Enough to name the lines of a panic. Everything a debugger wants takes hundreds of megabytes.
+# While developing too, the code of the SDK is most of the app, and unoptimized it is three times as
+# much: a build for a phone was 177 MB and is 51 MB with this, in the same time. A panic still says its
+# file and line; only the names of functions in a backtrace are gone.
 [profile.dev]
-debug = "line-tables-only"
+opt-level = 1
+debug = false
+strip = "symbols"
 
 [profile.dev.package."*"]
+opt-level = "s"
+codegen-units = 1
 debug = false
-opt-level = 1
+
+# The tests run on this computer, where backtraces are worth more than space.
+[profile.test]
+debug = "line-tables-only"
+strip = "none"
 
 # A workspace of its own, even when created inside another project.
 [workspace]

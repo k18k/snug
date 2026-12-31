@@ -32,6 +32,12 @@ values = { element_call = "http://localhost:8010/room" }
 [ios]
 
 [ios.build_settings]
+# The app is one program that offers nothing to others. Otherwise the names of 165,000 functions of
+# Rust are in it, more than half of a debug build.
+ENABLE_DEBUG_DYLIB = "NO"
+OTHER_LDFLAGS = "-Wl,-no_exported_symbols $(SNUG_NAMES)"
+# While developing they are not needed inside either. A release needs them for the dSYM.
+"SNUG_NAMES[config=Debug]" = "-Wl,-x"
 # Takes the names of the functions out of the app. They stay in the dSYM beside it.
 DEPLOYMENT_POSTPROCESSING = "YES"
 STRIP_STYLE = "non-global"

@@ -630,6 +630,13 @@ fn two_devices_compare_emojis() {
                 }
             }
         });
+        // A device ignores the requests of one that it has not heard of yet.
+        let known = me.client.clone();
+        phone.wait("the other device to know this one", |_| {
+            let user = known.user_id().unwrap();
+            let devices = TOKIO.block_on(known.encryption().get_user_devices(user));
+            devices.unwrap().devices().count() == 2
+        });
         assert!(phone.0.tap("Is this you?"));
         phone.wait("the way with a device", |app| app.tap("Use another device"));
         phone.see("show the same");
