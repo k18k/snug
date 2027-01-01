@@ -68,7 +68,8 @@ loudspeaker and cameras of the phone.
 - *New calls* (MatrixRTC over LiveKit, with the call engine of Element), which Element X and Element Call make.
   Tried in an encrypted chat over dev/homeserver, between Snug on the simulator and Snug on the emulator: ringing,
   joining, the timer, mute, the loudspeaker, a picture both ways, the camera off and on, and hanging up. With
-  Element Call on the other side: voice only, and before the picture was there. The keys of a call go to every device
+  Element Call in a browser: sound and picture both ways, from Android with its camera, and from iOS with made-up
+  frames. The keys of a call go to every device
   of the people in it, as messages do, also to unconfirmed ones.
 - *Old calls* for two (`m.call.*`, src/classic.rs). Snug answers them, and makes one when the server has no place for
   the new ones. Tried against the code for calls of Element Web (matrix-js-sdk 45.4) in a browser, encrypted:
@@ -77,14 +78,15 @@ loudspeaker and cameras of the phone.
   reach the other.
 - *A locked iPhone*: an answered call stays one of the system, and the app joins behind the lock. The simulator has no
   screen for such calls and ends them at once, so there it was tried with that left out: the call ran before the app
-  had a screen, and muting and hanging up by the system arrived. Nobody has seen it on an iPhone.
+  had a screen, and muting and hanging up by the system arrived. Tried the same way: a call that is answered behind
+  another app, and other chats after it. On an iPhone 11 the sound of a call arrived on the other phone.
 
 The simulator has no camera and sent a test picture. The sound that arrived was measured, nobody listened to it.
 Tests join a new call and answer an old one without a device. **Not there yet:** sending the screen. **Not tried:**
 phones, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
 in the old way only.
 
-**Size.** Release: 47 MB on iOS, and 53 MB on Android for one processor, some 15 to 20 MB of it for calls
+**Size.** While developing on an iPhone: 74 MB. Release: 47 MB on iOS, and 53 MB on Android for one processor, some 15 to 20 MB of it for calls
 (1 January 2027).
 
 **9 to 11. Messages, rooms, account.** Without a device, against the test server and with a second person:

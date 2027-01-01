@@ -147,7 +147,7 @@ impl Live {
             Kind::Voice => "audio",
             Kind::Video => "video",
         };
-        let running = room.has_active_room_call();
+        let running = is_there(room);
         let kind = if room.is_direct().await? {
             CallKind::Direct {
                 ring: (!running).then(|| RingConfig {
@@ -176,7 +176,15 @@ impl Live {
             }),
             ..Default::default()
         };
-        let call = LiveKitCall::join(room, options).await?;
+        let call = LiveKitCall::join(room, options).await;
+        let call = call.map_err(|error| -> Error {
+            // The others have left while this phone was on its way.
+            if error.to_string().contains("is over") {
+                "Nobody is there any more.".into()
+            } else {
+                error.into()
+            }
+        })?;
         call.publish(PublishOptions {
             // The microphone of the phone.
             audio: None,
@@ -541,6 +549,13 @@ fn prepare_android() {
         (vm, jni::objects::JObject::from_raw(context.cast()))
     };
     livekit::webrtc::android::initialize_android_context(&vm, &context);
+}
+
+/// Whether somebody else is in the call of this room. What an earlier call of this phone may have left there does
+/// not count: it would ring nobody.
+pub fn is_there(room: &Room) -> bool {
+    let people = room.active_room_call_participants();
+    people.iter().any(|user| user != room.own_user_id())
 }
 
 /// Where calls of this server run. It may say so in the old way or in the new one, and the call works with both.

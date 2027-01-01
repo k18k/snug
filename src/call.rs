@@ -1,7 +1,11 @@
 //! Voice and video calls, on a screen of the app itself. A call goes on when the user leaves its screen; what
 //! makes it is in live.rs.
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    pin::pin,
+    time::Duration,
+};
 
 use matrix_sdk::{Room, ruma::events::StateEventType};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -10,7 +14,7 @@ use uxide::{prelude::*, ringing::Ringing, video::VideoFeed};
 use crate::{
     classic::{self, Invitation},
     error::{Error, explain},
-    live::{LATER, Live, Picture, State},
+    live::{self, LATER, Live, Picture, State},
     media::Avatar,
     rooms,
     ui::{INK, LIME, SOFT, size, space},
@@ -24,6 +28,8 @@ const VIDEO: &str =
 const TURN: &str = "M4 12a8 8 0 0 1 14-5l2 2 M20 4v5h-5 M20 12a8 8 0 0 1-14 5l-2-2 M4 20v-5h5";
 const SPEAKER: &str = "M4 10v4h3l5 4V6l-5 4Z M15.5 9.5a4 4 0 0 1 0 5 M18 7a8 8 0 0 1 0 10";
 const BUTTON: f64 = 60.0;
+/// How long it may take to join.
+const PATIENCE: Duration = Duration::from_secs(40);
 const OVER: &str = "The call has ended";
 /// How long the end of a call stays on the screen, in milliseconds.
 const GOODBYE: u32 = 1500;
@@ -196,6 +202,19 @@ pub fn keep_calls() {
     });
 }
 
+/// Joins the call that runs or rings, or begins one.
+async fn join(room: &Room, kind: Kind, answered: bool) -> Result<Live, Error> {
+    let invitation = if answered {
+        see_the_caller(room).await?
+    } else if live::is_there(room) {
+        None
+    } else {
+        // Both may have called at once.
+        classic::waiting(room).await?
+    };
+    Live::join(room, kind, invitation).await
+}
+
 /// Joins and stays until the end of the call. Says how it ended.
 async fn hold(
     current: Current,
@@ -203,21 +222,37 @@ async fn hold(
     (kind, answered): (Kind, bool),
     orders: &mut UnboundedReceiver<Order>,
 ) -> Result<String, Error> {
-    let invitation = if answered {
-        see_the_caller(room).await?
-    } else if room.has_active_room_call() {
-        None
-    } else {
-        // Both may have called at once.
-        classic::waiting(room).await?
+    let mut is_muted = false;
+    let joined = {
+        let mut joining = pin!(tokio::time::timeout(PATIENCE, join(room, kind, answered)));
+        loop {
+            tokio::select! {
+                joined = &mut joining => break joined,
+                // The user may hang up before it connects.
+                order = orders.recv() => match order {
+                    Some(Order::Leave) | None => return Ok(OVER.to_owned()),
+                    Some(Order::Mute(muted)) => is_muted = muted,
+                    Some(_) => {}
+                },
+            }
+        }
     };
-    let mut live = Live::join(room, kind, invitation).await?;
+    let mut live = joined.map_err(|_| "The call did not connect.")??;
+    if is_muted {
+        live.mute(true).await?;
+        current.muted.set(true);
+    }
     if kind == Kind::Video {
         live.speaker(true);
         current.speaker.set(true);
-        film(current, &mut live, true).await;
     }
+    // iOS gives no camera to an app behind the lock or behind its own screen for calls.
+    let mut wants_camera = kind == Kind::Video;
     let end = loop {
+        if wants_camera && uxide::untrack(app_active) {
+            wants_camera = false;
+            film(current, &mut live, true).await;
+        }
         let pictures = live.pictures();
         // A new list makes new elements, which would begin with nothing.
         if current.pictures.with_untracked(|shown| *shown != pictures) {
@@ -247,7 +282,10 @@ async fn hold(
                     live.speaker(on);
                     current.speaker.set(on);
                 }
-                Some(Order::Camera(on)) => film(current, &mut live, on).await,
+                Some(Order::Camera(on)) => {
+                    wants_camera = false;
+                    film(current, &mut live, on).await;
+                }
                 Some(Order::TurnCamera) => {
                     current.front.set(!current.front.get_untracked());
                     film(current, &mut live, true).await;
@@ -376,7 +414,7 @@ fn show(room: Room, kind: Kind, answered: bool) {
 /// others would ring at the caller instead.
 async fn see_the_caller(room: &Room) -> Result<Option<Invitation>, Error> {
     for turn in 0..100 {
-        if room.has_active_room_call() {
+        if live::is_there(room) {
             return Ok(None);
         }
         // Or they call in the old way, and the server has to be asked for that.
@@ -526,7 +564,12 @@ fn Call(room: Room) -> impl IntoView {
                         align: Align::Center,
                         justify: Justify::Center,
                         label: "Hang up",
-                        on_click: || order(Order::Leave),
+                        // Once it is over, the button leaves the screen.
+                        on_click: move || if current.room.with_untracked(Option::is_some) {
+                            order(Order::Leave);
+                        } else {
+                            pop();
+                        },
                         View {
                             rotate: 135.0,
                             Icon { path: icons::PHONE, size: 26, color: Color::Background }
