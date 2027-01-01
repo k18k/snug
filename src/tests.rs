@@ -25,11 +25,13 @@ use matrix_sdk::{
         events::room::message::RoomMessageEventContent,
     },
 };
-use uxide::headless::Headless;
+use uxide::{headless::Headless, prelude::Route};
 
 use crate::{
-    App, TOKIO, Tokio,
+    App, Page, TOKIO, Tokio,
     account::{APP, Saved},
+    classic::Talk,
+    live::State,
 };
 
 const PASSWORD_SERVER: &str = "http://localhost:8008";
@@ -731,6 +733,37 @@ fn notifies_of_a_message_and_opens_its_room() {
     assert!(phone.0.open_link(&link));
     phone.see("Are you there?");
     assert_eq!(phone.0.address(), link);
+}
+
+#[test]
+fn answers_a_call_of_an_older_client() {
+    let (phone, friend, room) = chatting();
+    phone.wait("the friend to see who is there", |_| {
+        room.joined_members_count() == 2
+    });
+    let talk = TOKIO
+        .block_on(Talk::start(&room, None, false))
+        .unwrap_or_else(|error| panic!("{} did not call: {error}", friend.name));
+    phone.see("started a call");
+    let members = TOKIO.block_on(room.joined_user_ids()).unwrap();
+    let phone_user = members.iter().find(|user| *user != room.own_user_id());
+    let phone_user = phone_user.unwrap();
+    // The phone rings, and opens this after the answer.
+    let page = Page::Call {
+        user: phone_user.to_string(),
+        room: room.room_id().to_string(),
+        kind: "voice".into(),
+    };
+    phone.0.open_link(&page.address().to_string());
+    phone.wait("the microphone", |app| {
+        app.reply_native("Sound.start", serde_json::Value::Null)
+    });
+    phone.see("0:0");
+    phone.wait("the friend to be in the call", |_| {
+        matches!(*talk.state.borrow(), State::Talking { .. })
+    });
+    TOKIO.block_on(talk.hang_up());
+    phone.see("The call has ended");
 }
 
 #[test]

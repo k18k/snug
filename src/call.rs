@@ -1,16 +1,16 @@
 //! Voice and video calls, on a screen of the app itself. A call goes on when the user leaves its screen; what
 //! makes it is in live.rs.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use matrix_rtc_call::{CallEnd, CallStatus};
 use matrix_sdk::{Room, ruma::events::StateEventType};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use uxide::{prelude::*, video::VideoFeed};
+use uxide::{prelude::*, ringing::Ringing, video::VideoFeed};
 
 use crate::{
+    classic::{self, Invitation},
     error::{Error, explain},
-    live::{LATER, Live, Picture},
+    live::{LATER, Live, Picture, State},
     media::Avatar,
     rooms,
     ui::{INK, LIME, SOFT, size, space},
@@ -24,6 +24,7 @@ const VIDEO: &str =
 const TURN: &str = "M4 12a8 8 0 0 1 14-5l2 2 M20 4v5h-5 M20 12a8 8 0 0 1-14 5l-2-2 M4 20v-5h5";
 const SPEAKER: &str = "M4 10v4h3l5 4V6l-5 4Z M15.5 9.5a4 4 0 0 1 0 5 M18 7a8 8 0 0 1 0 10";
 const BUTTON: f64 = 60.0;
+const OVER: &str = "The call has ended";
 /// How long the end of a call stays on the screen, in milliseconds.
 const GOODBYE: u32 = 1500;
 
@@ -83,6 +84,52 @@ thread_local! {
     static CURRENT: RefCell<Option<(Current, UnboundedSender<Order>)>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// The answered call that the system shows too.
+    static RUNG: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The user has hung up before the app was ready to join.
+    static GIVEN_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The user has answered a call that rang, and the app will open at it.
+pub async fn rung(id: &str) {
+    GIVEN_UP.set(false);
+    RUNG.set(Some(id.to_owned()));
+    for _ in 0..60 {
+        sleep(500).await;
+        if !is_rung(id) || is_running() {
+            return;
+        }
+    }
+    // The app did not get there, and the system should not show a call for ever.
+    RUNG.set(None);
+    Ringing::stop(id.to_owned()).run();
+}
+
+pub fn is_rung(id: &str) -> bool {
+    RUNG.with_borrow(|rung| rung.as_deref() == Some(id))
+}
+
+/// Whether the phone is in a call. Follows it.
+pub fn is_running() -> bool {
+    current().is_some_and(|current| current.room.with(Option::is_some))
+}
+
+/// The user has hung up on a screen of the system.
+pub fn hang_up(id: &str) {
+    if is_rung(id) {
+        RUNG.set(None);
+        GIVEN_UP.set(true);
+        order(Order::Leave);
+    }
+}
+
+pub fn mute(id: &str, on: bool) {
+    if is_rung(id) {
+        order(Order::Mute(on));
+    }
+}
+
 fn current() -> Option<Current> {
     CURRENT.with_borrow(|current| current.as_ref().map(|(current, _)| *current))
 }
@@ -125,7 +172,15 @@ pub fn keep_calls() {
             current.speaker.set(false);
             current.front.set(true);
             current.room.set(Some(room.clone()));
+            let rung = RUNG.with_borrow(Clone::clone);
             let end = hold(current, &room, (kind, answered), &mut orders).await;
+            if let Some(id) = rung {
+                // The next one may ring already.
+                if is_rung(&id) {
+                    RUNG.set(None);
+                }
+                Ringing::stop(id).run();
+            }
             current.camera.set(false);
             current.own.set(None);
             current.pictures.set(Vec::new());
@@ -148,12 +203,15 @@ async fn hold(
     (kind, answered): (Kind, bool),
     orders: &mut UnboundedReceiver<Order>,
 ) -> Result<String, Error> {
-    if answered {
-        see_the_caller(room).await?;
-    }
-    let mut live = Live::join(room, kind).await?;
-    let mut status = live.status();
-    let mut people = live.people();
+    let invitation = if answered {
+        see_the_caller(room).await?
+    } else if room.has_active_room_call() {
+        None
+    } else {
+        // Both may have called at once.
+        classic::waiting(room).await?
+    };
+    let mut live = Live::join(room, kind, invitation).await?;
     if kind == Kind::Video {
         live.speaker(true);
         current.speaker.set(true);
@@ -165,24 +223,25 @@ async fn hold(
         if current.pictures.with_untracked(|shown| *shown != pictures) {
             current.pictures.set(pictures);
         }
-        let now = status.borrow_and_update().clone();
-        match now {
-            CallStatus::Connecting => current.stage.set(Stage::Connecting),
-            CallStatus::Calling { .. } => current.stage.set(Stage::Calling),
-            CallStatus::Connected { degraded: true, .. } => current.stage.set(Stage::Reconnecting),
-            CallStatus::Connected { since_ms, .. } => current.stage.set(Stage::Talking(since_ms)),
-            CallStatus::Ended { reason } => break words(&reason),
+        match live.state() {
+            State::Connecting => current.stage.set(Stage::Connecting),
+            State::Calling => current.stage.set(Stage::Calling),
+            State::Talking { is_weak: true, .. } => current.stage.set(Stage::Reconnecting),
+            State::Talking { since, .. } => current.stage.set(Stage::Talking(since)),
+            State::Over(words) => break words.to_owned(),
         }
         tokio::select! {
-            changed = status.changed() => if changed.is_err() {
-                break words(&CallEnd::Left);
+            goes_on = live.changed() => if !goes_on {
+                break OVER.to_owned();
             },
-            _ = people.changed() => {}
             () = tokio::time::sleep(LATER) => {}
             order = orders.recv() => match order {
-                Some(Order::Mute(muted)) => {
+                Some(Order::Mute(muted)) => if muted != current.muted.get_untracked() {
                     live.mute(muted).await?;
                     current.muted.set(muted);
+                    if let Some(id) = RUNG.with_borrow(Clone::clone) {
+                        Ringing::mute(id, muted).run();
+                    }
                 }
                 Some(Order::Speaker(on)) => {
                     live.speaker(on);
@@ -193,7 +252,7 @@ async fn hold(
                     current.front.set(!current.front.get_untracked());
                     film(current, &mut live, true).await;
                 }
-                Some(Order::Leave) | None => break words(&CallEnd::Left),
+                Some(Order::Leave) | None => break OVER.to_owned(),
                 // One call at a time.
                 Some(Order::Join { .. }) => {}
             },
@@ -219,18 +278,6 @@ async fn film(current: Current, live: &mut Live, on: bool) {
     current.own.set(own);
 }
 
-fn words(end: &CallEnd) -> String {
-    match end {
-        CallEnd::Declined => "Declined",
-        CallEnd::Unanswered => "No answer",
-        CallEnd::RingNotSent => "The call did not go out",
-        CallEnd::Empty => "Nobody is there any more",
-        CallEnd::ConnectionClosed { .. } => "The connection was lost",
-        CallEnd::Left | CallEnd::OthersLeft | CallEnd::SlotClosed => "The call has ended",
-    }
-    .into()
-}
-
 /// The buttons that start a call, and a line to join the one that runs.
 #[component]
 pub fn Calls(room: Room) -> impl IntoView {
@@ -245,9 +292,12 @@ pub fn Calls(room: Room) -> impl IntoView {
         let mut changes = room.subscribe_info();
         loop {
             running.set(room.has_active_room_call());
-            allowed.set(room.power_levels().await.is_ok_and(|levels| {
+            let levels = room.power_levels().await;
+            let may_join = levels.is_ok_and(|levels| {
                 levels.user_can_send_state(room.own_user_id(), StateEventType::CallMember)
-            }));
+            });
+            // Two people can always call each other in the old way.
+            allowed.set(may_join || classic::is_for_two(&room));
             if changes.next().await.is_none() {
                 return;
             }
@@ -305,7 +355,9 @@ pub fn open(room: Room, kind: Kind) {
 
 /// The user has said yes to a call that rang, so nothing asks them again.
 pub fn answer(room: Room, kind: Kind) {
-    show(room, kind, true);
+    if !GIVEN_UP.take() {
+        show(room, kind, true);
+    }
 }
 
 fn show(room: Room, kind: Kind, answered: bool) {
@@ -322,10 +374,16 @@ fn show(room: Room, kind: Kind, answered: bool) {
 
 /// The app was behind while the phone rang, and has not heard of the call yet. Joining without knowing the
 /// others would ring at the caller instead.
-async fn see_the_caller(room: &Room) -> Result<(), Error> {
-    for _ in 0..100 {
+async fn see_the_caller(room: &Room) -> Result<Option<Invitation>, Error> {
+    for turn in 0..100 {
         if room.has_active_room_call() {
-            return Ok(());
+            return Ok(None);
+        }
+        // Or they call in the old way, and the server has to be asked for that.
+        if turn % 10 == 0
+            && let Ok(Some(invitation)) = classic::waiting(room).await
+        {
+            return Ok(Some(invitation));
         }
         sleep(100).await;
     }

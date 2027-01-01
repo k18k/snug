@@ -62,19 +62,30 @@ emulator and in the simulator. A call rings: on the emulator over the lock scree
 and a caller who hangs up; in the simulator the system took the call, but it has no screen for one. **Not
 tried on phones.** After answering on a locked iPhone it has to be unlocked before the call shows.
 
-**8. Calls.** Voice and video on a screen of the app, with the call engine of Element (MatrixRTC over LiveKit),
-and the microphone, loudspeaker and cameras of the phone. Tried in an encrypted chat over dev/homeserver, between
-Snug on the simulator and Snug on the emulator: ringing, joining, the timer, mute, the loudspeaker, a picture both
-ways (from the camera of the emulator, and a test picture from the simulator, which has no camera), the camera off
-and on, and hanging up. With Element Call on the other side: voice only, and before the picture was there.
-The sound that arrived was measured (no gaps), nobody listened to it. A test joins such a call without a device.
-**Not there yet:** a call that stays with the system on a locked iPhone, sending the screen, and the old calls for
-two (`m.call.*`). Not tried: phones, more than two people, turning the phone during a call, and servers that
-announce calls in the old way only. Calls need a homeserver with a MatrixRTC backend (LiveKit); without one Snug
-says so. The keys of a call go to every device of the people in it, as messages do, also to unconfirmed ones.
+**8. Calls.** Voice and video on a screen of the app, in both ways that Matrix has, with the microphone,
+loudspeaker and cameras of the phone.
 
-**Size.** Release: 30 MB on iOS, and 34 MB on Android for one processor. While developing: 58 and 62 MB
-(31 December 2026).
+- *New calls* (MatrixRTC over LiveKit, with the call engine of Element), which Element X and Element Call make.
+  Tried in an encrypted chat over dev/homeserver, between Snug on the simulator and Snug on the emulator: ringing,
+  joining, the timer, mute, the loudspeaker, a picture both ways, the camera off and on, and hanging up. With
+  Element Call on the other side: voice only, and before the picture was there. The keys of a call go to every device
+  of the people in it, as messages do, also to unconfirmed ones.
+- *Old calls* for two (`m.call.*`, src/classic.rs). Snug answers them, and makes one when the server has no place for
+  the new ones. Tried against the code for calls of Element Web (matrix-js-sdk 45.4) in a browser, encrypted:
+  calling, answering, a picture both ways, declining on both sides, and giving up while it rings. Between two Snugs
+  also a camera that comes later. Without a TURN server at the homeserver such a call works only if one phone can
+  reach the other.
+- *A locked iPhone*: an answered call stays one of the system, and the app joins behind the lock. The simulator has no
+  screen for such calls and ends them at once, so there it was tried with that left out: the call ran before the app
+  had a screen, and muting and hanging up by the system arrived. Nobody has seen it on an iPhone.
+
+The simulator has no camera and sent a test picture. The sound that arrived was measured, nobody listened to it.
+Tests join a new call and answer an old one without a device. **Not there yet:** sending the screen. **Not tried:**
+phones, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
+in the old way only.
+
+**Size.** Release: 47 MB on iOS, and 53 MB on Android for one processor, some 15 to 20 MB of it for calls
+(1 January 2027).
 
 **9 to 11. Messages, rooms, account.** Without a device, against the test server and with a second person:
 formatted text both ways, mentions, a thread, pins, a poll with a vote, finding an encrypted message, a

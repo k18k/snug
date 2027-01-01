@@ -32,7 +32,7 @@ use uxide::{
     ringing::Ringing,
 };
 
-use crate::{account::Account, call, describe, error::Error, room, rooms, wake};
+use crate::{account::Account, call, classic, describe, error::Error, room, rooms, wake};
 
 /// Empty as long as nobody runs a gateway for this app.
 pub const GATEWAY: &str = app_value!("push_gateway");
@@ -112,6 +112,21 @@ impl News {
                     is_video: call.content.call_intent != Some(CallIntent::Audio),
                     seconds: left.min(120) as u32,
                 }
+            });
+        }
+        if let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::CallInvite(call)) =
+            &**event
+        {
+            let call = call.as_original()?;
+            let seconds =
+                classic::seconds_left(call).filter(|_| room.is_some_and(classic::is_for_two));
+            return Some(match seconds {
+                None => Self::Text(format!("{who} called")),
+                Some(seconds) => Self::Call {
+                    who: who.to_owned(),
+                    is_video: classic::is_video(&call.content),
+                    seconds,
+                },
             });
         }
         if event.event_type() == TimelineEventType::RoomEncrypted {

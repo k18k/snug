@@ -6,6 +6,7 @@ mod account;
 mod accounts;
 mod action;
 mod call;
+mod classic;
 mod composer;
 mod describe;
 mod details;
@@ -72,9 +73,9 @@ pub fn App() -> impl IntoView {
     wake::app_runs(accounts);
     spawn(accounts.restore());
     accounts.keep_reachable();
+    call::keep_calls();
     accounts.rest_behind();
     wake::keep_token();
-    call::keep_calls();
     keep_splash_while(move || matches!(accounts.get(), Load::Loading));
 
     routes(

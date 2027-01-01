@@ -7,6 +7,7 @@ use uxide::{notifications::PushToken, prelude::*};
 
 use crate::{
     account::{Account, Saved, Store},
+    call,
     error::{Error, explain},
     notifications,
 };
@@ -142,7 +143,8 @@ impl Accounts {
         }
         let was_behind = Cell::new(false);
         effect(move || {
-            let is_behind = app_state() == AppState::Background;
+            // A call goes on behind the lock, and it needs the keys of those who join.
+            let is_behind = app_state() == AppState::Background && !call::is_running();
             if was_behind.replace(is_behind) == is_behind {
                 return;
             }

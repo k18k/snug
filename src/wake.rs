@@ -23,6 +23,7 @@ use crate::{
     Page,
     account::Saved,
     accounts::{Accounts, KEY},
+    call, classic,
     error::Error,
     notifications::{GATEWAY, News},
 };
@@ -115,6 +116,7 @@ pub fn ring(
         name: who,
         text: format!("Snug {} call", if is_video { "video" } else { "voice" }),
         is_video,
+        own_sound: true,
         link: page.address().to_string(),
         seconds: seconds.min(LONGEST),
     })
@@ -161,14 +163,33 @@ pub async fn ring_by_apple(ring: Ring) -> Result<(), Error> {
 /// Stops the ringing when nobody waits any more, or when the user is in the call on another device.
 /// Nothing may sync here, so it asks the server.
 async fn watch(id: &str) -> Result<(), Error> {
-    let (folder, room, _) = parts(id)?;
+    let (folder, room, event) = parts(id)?;
     let (client, _) = client(folder).await?;
+    if let Some(room) = client.get_room(&room)
+        && classic::is_invitation(&room, &event).await
+    {
+        for _ in 0..LONGEST / 3 {
+            sleep(3000).await;
+            if call::is_rung(id) {
+                break;
+            }
+            let waits = classic::waiting(&room).await;
+            if waits.is_ok_and(|call| call.is_none_or(|call| call.event != event)) {
+                Ringing::stop(id.to_owned()).run();
+                break;
+            }
+        }
+        return Ok(());
+    }
     for _ in 0..LONGEST / 3 {
         sleep(3000).await;
         let request = get_state_events::v3::Request::new(room.clone());
         let Ok(state) = client.send(request).await else {
             continue;
         };
+        if call::is_rung(id) {
+            break;
+        }
         let in_call: Vec<OwnedUserId> = state.room_state.iter().filter_map(in_a_call).collect();
         if in_call.is_empty() || in_call.iter().any(|who| Some(&**who) == client.user_id()) {
             Ringing::stop(id.to_owned()).run();
@@ -194,7 +215,18 @@ pub async fn called(id: String, event: RingEvent) {
     let _ = match event {
         RingEvent::Rings => watch(&id).await,
         RingEvent::Declined => decline(&id).await,
-        RingEvent::Answered => Ok(()),
+        RingEvent::Answered => {
+            call::rung(&id).await;
+            Ok(())
+        }
+        RingEvent::Ended => {
+            call::hang_up(&id);
+            Ok(())
+        }
+        RingEvent::Muted(on) => {
+            call::mute(&id, on);
+            Ok(())
+        }
     };
 }
 
@@ -209,6 +241,12 @@ async fn decline(id: &str) -> Result<(), Error> {
     let (folder, room, event) = parts(id)?;
     let (client, _) = client(folder).await?;
     let room = client.get_room(&room).ok_or("No such room.")?;
+    if classic::is_invitation(&room, &event).await {
+        return match classic::waiting(&room).await? {
+            Some(call) if call.event == event => classic::decline(&room, call).await,
+            _ => Ok(()),
+        };
+    }
     let words = room.make_decline_call_event(&event).await?;
     room.send(words).await?;
     Ok(())
