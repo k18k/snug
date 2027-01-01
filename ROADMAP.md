@@ -80,7 +80,8 @@ loudspeaker and cameras of the phone.
   had a screen, and muting and hanging up by the system arrived. Tried the same way: a call that is answered behind
   another app, and other chats after it.
 - *On an iPhone 11*, tried by hand on 1 January 2027: ringing and answering, also while it is locked, and the picture
-  of its camera. A call between a phone on Wi-Fi and one on LTE connected, too.
+  of its camera. Over matrix.org a call between a phone on Wi-Fi and one on LTE
+  connected, too. Nobody has tried that with a homeserver that has neither LiveKit nor TURN.
 
 The simulator has no camera and sent a test picture.
 Tests join a new call and answer an old one without a device. **Not there yet:** sending the screen. **Not tried:**
