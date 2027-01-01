@@ -42,6 +42,6 @@ opt-level = "s"
 [workspace]
 exclude = ["calls/matrix-rust-rtc"]
 
-# Until Uxide 0.11 is there: https://github.com/k18k/uxide/pull/212
+# Until Uxide 0.11 is there.
 [patch.crates-io]
-uxide = { git = "https://github.com/k18k/uxide", branch = "native-calls" }
+uxide = { git = "https://github.com/k18k/uxide", branch = "main" }
