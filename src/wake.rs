@@ -5,7 +5,7 @@ use std::cell::Cell;
 use matrix_sdk::{
     Client,
     ruma::{
-        EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+        EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
         api::client::state::get_state_events,
         events::{AnyStateEvent, StateEventType},
         serde::Raw,
@@ -181,17 +181,22 @@ async fn watch(id: &str) -> Result<(), Error> {
         }
         return Ok(());
     }
+    let user = client.user_id().ok_or("Signed out.")?;
+    let members = async || -> Option<Vec<Member>> {
+        let request = get_state_events::v3::Request::new(room.clone());
+        let state = client.send(request).await.ok()?.room_state;
+        Some(state.iter().filter_map(in_a_call).collect())
+    };
+    let mut before = members().await;
     for _ in 0..LONGEST / 3 {
         sleep(3000).await;
-        let request = get_state_events::v3::Request::new(room.clone());
-        let Ok(state) = client.send(request).await else {
+        let Some(now) = members().await else {
             continue;
         };
         if call::is_rung(id) {
             break;
         }
-        let in_call: Vec<OwnedUserId> = state.room_state.iter().filter_map(in_a_call).collect();
-        if in_call.is_empty() || in_call.iter().any(|who| Some(&**who) == client.user_id()) {
+        if is_settled(user, before.get_or_insert_with(|| now.clone()), &now) {
             Ringing::stop(id.to_owned()).run();
             break;
         }
@@ -199,14 +204,32 @@ async fn watch(id: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether nobody waits for an answer any more, or the user has given it on another device since the phone began to
+/// ring. What a call that broke off has left of the user does not count: it would end every ringing at once.
+fn is_settled(user: &UserId, before: &[Member], now: &[Member]) -> bool {
+    let is_own = |member: &&Member| member.user == user;
+    let answered = now.iter().filter(is_own).any(|own| !before.contains(own));
+    answered || now.iter().all(|member| is_own(&member))
+}
+
+/// Somebody in a call, as the event says that puts them there.
+#[derive(Clone, PartialEq)]
+struct Member {
+    user: OwnedUserId,
+    event: OwnedEventId,
+}
+
 /// Who it is, if this says that somebody is in a call. Whoever has left has an empty one.
-fn in_a_call(event: &Raw<AnyStateEvent>) -> Option<OwnedUserId> {
+fn in_a_call(event: &Raw<AnyStateEvent>) -> Option<Member> {
     let kind = event.get_field::<StateEventType>("type").ok()??;
     let content = event
         .get_field::<serde_json::Map<String, serde_json::Value>>("content")
         .ok()??;
     let is_in = kind == StateEventType::CallMember && !content.is_empty();
-    is_in.then(|| event.get_field("sender").ok()?).flatten()
+    is_in.then_some(Member {
+        user: event.get_field("sender").ok()??,
+        event: event.get_field("event_id").ok()??,
+    })
 }
 
 /// What happens to a call that rings. An answered one opens by its address.
@@ -250,4 +273,30 @@ async fn decline(id: &str) -> Result<(), Error> {
     let words = room.make_decline_call_event(&event).await?;
     room.send(words).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(user: &str, event: &str) -> Member {
+        Member {
+            user: user.try_into().unwrap(),
+            event: event.try_into().unwrap(),
+        }
+    }
+
+    #[test]
+    fn only_an_answer_since_then_stops_the_ringing() {
+        let me: OwnedUserId = "@me:a".try_into().unwrap();
+        let (caller, left) = (member("@ada:a", "$1"), member("@me:a", "$2"));
+        let before = [caller.clone(), left.clone()];
+        assert!(!is_settled(&me, &before, &before));
+        // Another device of the user has answered.
+        let answer = member("@me:a", "$3");
+        assert!(is_settled(&me, &before, &[caller, left.clone(), answer]));
+        // The caller has given up.
+        assert!(is_settled(&me, &before, &[left]));
+        assert!(is_settled(&me, &before, &[]));
+    }
 }
