@@ -44,4 +44,4 @@ exclude = ["calls/matrix-rust-rtc"]
 
 # Until Uxide 0.11 is there.
 [patch.crates-io]
-uxide = { git = "https://github.com/k18k/uxide", branch = "ring-keeps-screens" }
+uxide = { git = "https://github.com/k18k/uxide", branch = "main" }

@@ -80,11 +80,11 @@ loudspeaker and cameras of the phone.
   had a screen, and muting and hanging up by the system arrived. Tried the same way: a call that is answered behind
   another app, and other chats after it.
 - *On an iPhone 11*, tried by hand on 1 January 2027: ringing and answering, also while it is locked, and the picture
-  of its camera.
+  of its camera. A call between a phone on Wi-Fi and one on LTE connected, too.
 
 The simulator has no camera and sent a test picture.
 Tests join a new call and answer an old one without a device. **Not there yet:** sending the screen. **Not tried:**
-Android phones, two phones in different networks, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
+a call over the lock screen of an Android phone, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
 in the old way only.
 
 **Size.** While developing on an iPhone: 74 MB. Release: 47 MB on iOS, and 53 MB on Android for one processor, some 15 to 20 MB of it for calls
