@@ -13,7 +13,7 @@ been simplified. "Verified" below says what was really tried, and where.
 | 5 | Rooms: create, join, details, members, invite, leave | done |
 | 6 | Encryption: device verification, cross-signing, key backup, recovery | done |
 | 7 | Notifications while the app runs; push is prepared, but needs a gateway | done, without push |
-| 8 | Voice and video calls | done, against local servers |
+| 8 | Voice and video calls | done, sending the screen is missing |
 | 9 | Messages like Element Web: formatted text, mentions, threads, polls, voice messages, videos, places, forwarding, any reaction, earlier versions, pins, links, reports, search, captions, what a link is about | done |
 | 10 | Rooms and spaces like Element Web: spaces, favourites, roles, bans, who may join and read, address, picture, files, upgraded rooms, public rooms of other servers | done |
 | 11 | Account and settings like Element Web: name, picture, devices, notification rules and words, ignored people, password, closing, keys as a file | done |
@@ -59,8 +59,7 @@ iOS and Firebase on Android), and the gateway of [push/](push/README.md) runs fo
 The gateway learns the ID of a message only. The phone looks
 for the message itself, also while the app is closed, and shows what it says: tried with real keys on the
 emulator and in the simulator. A call rings: on the emulator over the lock screen, with answering, declining
-and a caller who hangs up; in the simulator the system took the call, but it has no screen for one. **Not
-tried on phones.** After answering on a locked iPhone it has to be unlocked before the call shows.
+and a caller who hangs up; on an iPhone 11 also while it is locked. **Not tried on phones with Android.**
 
 **8. Calls.** Voice and video on a screen of the app, in both ways that Matrix has, with the microphone,
 loudspeaker and cameras of the phone.
@@ -79,11 +78,13 @@ loudspeaker and cameras of the phone.
 - *A locked iPhone*: an answered call stays one of the system, and the app joins behind the lock. The simulator has no
   screen for such calls and ends them at once, so there it was tried with that left out: the call ran before the app
   had a screen, and muting and hanging up by the system arrived. Tried the same way: a call that is answered behind
-  another app, and other chats after it. On an iPhone 11 the sound of a call arrived on the other phone.
+  another app, and other chats after it.
+- *On an iPhone 11*, tried by hand on 1 January 2027: ringing and answering, also while it is locked, and the picture
+  of its camera.
 
-The simulator has no camera and sent a test picture. The sound that arrived was measured, nobody listened to it.
+The simulator has no camera and sent a test picture.
 Tests join a new call and answer an old one without a device. **Not there yet:** sending the screen. **Not tried:**
-phones, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
+Android phones, two phones in different networks, more than two people, turning the phone during a call, TURN, and a server for new calls that announces them
 in the old way only.
 
 **Size.** While developing on an iPhone: 74 MB. Release: 47 MB on iOS, and 53 MB on Android for one processor, some 15 to 20 MB of it for calls
